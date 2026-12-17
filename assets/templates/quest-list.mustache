@@ -1,0 +1,12 @@
+<ul class="quests">
+{{#quests}}
+  <li class="quest-item">
+    <div>
+      <a class="quest-title" href="/quests/{{href}}">{{title}}</a>
+      <p class="body-sm muted"><a href="/projects/{{projectHref}}">{{projectName}}</a>{{#guildName}} · <a href="/guilds/{{guildHref}}">{{guildName}}</a>{{/guildName}} · {{categoryLabel}}</p>
+      {{#reason}}<p class="body-sm muted">{{reason}}</p>{{/reason}}
+    </div>
+    <div class="quest-meta"><span class="pill {{pillClass}}">{{statusLabel}}</span><span class="num-lg">{{xp}} XP</span></div>
+  </li>
+{{/quests}}
+</ul>

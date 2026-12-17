@@ -1,0 +1,9 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Activity</span>
+        <h1 id="page-title" class="headline-lg">Recent accomplishments</h1>
+        <p class="muted">Every entry is a verified improvement, credited to the guild that owned the project when it happened.</p>
+      </section>
+      <section class="card">
+        {{#hasEntries}}{{{feed}}}{{/hasEntries}}
+        {{^hasEntries}}<p class="muted">Nothing has been accomplished yet. Verified improvements will appear here as they happen.</p>{{/hasEntries}}
+      </section>

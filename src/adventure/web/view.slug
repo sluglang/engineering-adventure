@@ -3,7 +3,9 @@ val {map} = import("slug.std")
 val assets = import("adventure.web.assets")
 
 /**
- * Page rendering: a content template inside the application shell.
+ * Page rendering: a content template inside the application shell. Values are
+ * always rendered escaped; the only unescaped slots are fragments this module
+ * rendered itself.
  */
 type NavItem = {key: str, href: str, label: str, icon: str}
 
@@ -22,9 +24,20 @@ export val utilityNav:list<NavItem> = [
     {key: "admin", href: "/admin", label: "Game Master's Office", icon: "tune"}
 ]
 
-val layout = mustache.parse(assets.layoutTemplate)
-val home = mustache.parse(assets.homeTemplate)
-val placeholder = mustache.parse(assets.placeholderTemplate)
+val parsed:map<str, mustache.Template> = {
+    "layout": mustache.parse(assets.templates["layout"] ?? ""),
+    "home": mustache.parse(assets.templates["home"] ?? ""),
+    "placeholder": mustache.parse(assets.templates["placeholder"] ?? ""),
+    "activity": mustache.parse(assets.templates["activity"] ?? ""),
+    "activity-list": mustache.parse(assets.templates["activity-list"] ?? ""),
+    "guilds": mustache.parse(assets.templates["guilds"] ?? ""),
+    "guild": mustache.parse(assets.templates["guild"] ?? ""),
+    "projects": mustache.parse(assets.templates["projects"] ?? ""),
+    "project": mustache.parse(assets.templates["project"] ?? ""),
+    "quests": mustache.parse(assets.templates["quests"] ?? ""),
+    "quest": mustache.parse(assets.templates["quest"] ?? ""),
+    "quest-list": mustache.parse(assets.templates["quest-list"] ?? "")
+}
 
 val withCurrent = fn(items:list<NavItem>, key:str):list<{href: str, label: str, icon: str, current: bool}> {
     items /> map(fn(i:NavItem):{href: str, label: str, icon: str, current: bool} {
@@ -32,26 +45,26 @@ val withCurrent = fn(items:list<NavItem>, key:str):list<{href: str, label: str, 
     })
 }
 
-val shell = fn(title:str, navKey:str, dataMode:str, content:str):str {
-    mustache.render(layout, {
-        title: title, dataMode: dataMode, content: content,
+/**
+ * Renders a fragment template (a list of items) to a string for embedding.
+ */
+export val fragment = fn(name:str, data:any):str { mustache.render(parsed[name] as mustache.Template, data) }
+
+/**
+ * A full page: `template` rendered with `data` inside the shell, with the
+ * navigation entry `navKey` marked current.
+ */
+export val page = fn(navKey:str, title:str, dataMode:str, template:str, data:any):str {
+    mustache.render((parsed["layout"] as mustache.Template), {
+        title: title, dataMode: dataMode, content: mustache.render((parsed[template] as mustache.Template), data),
         nav: withCurrent(primaryNav, navKey),
         utility: withCurrent(utilityNav, navKey)
     })
-}
-
-export type HomeData = {guilds: num, projects: num, observations: num, potentialXp: num, quests: num, earnedXp: num}
-
-/**
- * Adventure Headquarters.
- */
-export val homePage = fn(data:HomeData, dataMode:str):str {
-    shell("Adventure Headquarters", "home", dataMode, mustache.render(home, {guilds: data.guilds, projects: data.projects, observations: data.observations, potentialXp: data.potentialXp, quests: data.quests, earnedXp: data.earnedXp, dataMode: dataMode}))
 }
 
 /**
  * A page for an area that is planned but not built yet, or an error page.
  */
 export val messagePage = fn(navKey:str, eyebrow:str, title:str, message:str, dataMode:str):str {
-    shell(title, navKey, dataMode, mustache.render(placeholder, {eyebrow: eyebrow, title: title, message: message}))
+    page(navKey, title, dataMode, "placeholder", {eyebrow: eyebrow, title: title, message: message})
 }

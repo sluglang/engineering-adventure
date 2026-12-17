@@ -1,0 +1,22 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Guild Hall</span>
+        <h1 id="page-title" class="headline-lg">The guilds of the realm</h1>
+        <p class="muted">{{seasonLine}}</p>
+      </section>
+      {{#hasGuilds}}
+      <div class="cards">
+        {{#guilds}}
+        <a class="card guild-card" href="/guilds/{{href}}">
+          <h2 class="headline-md">{{name}}</h2>
+          {{#motto}}<p class="muted"><em>{{motto}}</em></p>{{/motto}}
+          <dl class="facts">
+            <div><dt>Season XP</dt><dd>{{seasonXp}}</dd></div>
+            <div><dt>Lifetime XP</dt><dd>{{lifetimeXp}}</dd></div>
+            <div><dt>Projects</dt><dd>{{projects}}</dd></div>
+            <div><dt>Unclaimed</dt><dd>{{potentialXp}} XP</dd></div>
+          </dl>
+        </a>
+        {{/guilds}}
+      </div>
+      {{/hasGuilds}}
+      {{^hasGuilds}}<section class="card empty"><p class="muted">No guilds have been founded yet.</p></section>{{/hasGuilds}}

@@ -1,0 +1,47 @@
+      <nav class="crumbs body-sm" aria-label="Breadcrumb"><a href="/projects">Projects</a> / {{name}}</nav>
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Project Character Sheet</span>
+        <h1 id="page-title" class="headline-lg">{{name}}</h1>
+        <p class="muted">{{#guildName}}Owned by <a href="/guilds/{{guildHref}}">{{guildName}}</a>.{{/guildName}}{{#description}} {{description}}{{/description}}</p>
+      </section>
+      <section class="stats" aria-label="Progression">
+        <div class="card stat"><span class="eyebrow muted">Lifetime XP</span><span class="num-lg">{{lifetimeXp}} XP</span></div>
+        <div class="card stat"><span class="eyebrow muted">{{seasonName}} XP</span><span class="num-lg">{{seasonXp}} XP</span></div>
+        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="quests-title">
+          <h2 id="quests-title" class="headline-sm">Quests</h2>
+          {{#hasQuests}}{{{questList}}}{{/hasQuests}}
+          {{^hasQuests}}<p class="muted">No open quests for this project.</p>{{/hasQuests}}
+        </section>
+        <section class="card" aria-labelledby="state-title">
+          <h2 id="state-title" class="headline-sm">Collection freshness</h2>
+          <ul class="plain">
+            {{#states}}<li><span>{{kindLabel}}</span><span class="pill {{pillClass}}">{{label}}</span><span class="body-sm muted">{{note}}</span></li>{{/states}}
+          </ul>
+        </section>
+      </div>
+      <section class="card" aria-labelledby="deps-title">
+        <h2 id="deps-title" class="headline-sm">Current technology inventory</h2>
+        {{#jvmLine}}<p>{{jvmLine}}</p>{{/jvmLine}}
+        {{#hasDeps}}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Dependency</th><th>Version</th><th>Approved target</th><th>Standing</th></tr></thead>
+          <tbody>{{#deps}}<tr><td class="mono">{{name}}</td><td class="mono">{{version}}</td><td class="mono">{{target}}</td><td>{{standing}}</td></tr>{{/deps}}</tbody>
+        </table></div>
+        {{/hasDeps}}
+        {{^hasDeps}}<p class="muted">No dependency inventory has been collected for this project.</p>{{/hasDeps}}
+        {{#findingLine}}<p>{{findingLine}}</p>{{/findingLine}}
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="recent-title">
+          <h2 id="recent-title" class="headline-sm">Accomplishments</h2>
+          {{#hasRecent}}{{{recent}}}{{/hasRecent}}
+          {{^hasRecent}}<p class="muted">No accomplishments yet.</p>{{/hasRecent}}
+        </section>
+        <section class="card" aria-labelledby="history-title">
+          <h2 id="history-title" class="headline-sm">Ownership history</h2>
+          <ul class="plain">{{#owners}}<li><a href="/guilds/{{href}}">{{name}}</a><span class="body-sm muted">{{span}}</span></li>{{/owners}}</ul>
+        </section>
+      </div>

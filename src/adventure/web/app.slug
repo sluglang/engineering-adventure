@@ -1,10 +1,13 @@
 val sqlite = import("slug.db.sqlite")
 val http = import("slug.net.http")
+val time = import("slug.time")
 val {map} = import("slug.std")
 val assets = import("adventure.web.assets")
 val view = import("adventure.web.view")
-val engine = import("adventure.opportunity.engine")
-val ledger = import("adventure.game.ledger")
+val pages = import("adventure.web.pages")
+val clock = import("adventure.simulator.clock")
+val state = import("adventure.intelligence.state")
+val policyModule = import("adventure.policy.policy")
 
 /**
  * HTTP routes. `handler` closes over an open database and returns an
@@ -23,15 +26,7 @@ val html = fn(status:num, body:str):http.Answer {
     {status: status, headers: securityHeaders + {"content-type": "text/html; charset=utf-8"}, body: body}
 }
 
-val count = fn(db:sqlite.Database, table:str):num {
-    val rows = sqlite.query(db, "SELECT count(*) AS n FROM $table") as list<{n: num}>
-    rows[0].n
-}
-
 val comingSoon:list<{key: str, path: str, title: str, message: str}> = [
-    {key: "guilds", path: "/guilds", title: "Guild Hall", message: "The directory of guilds is still being mapped."},
-    {key: "projects", path: "/projects", title: "Projects", message: "The project directory is still being mapped."},
-    {key: "quests", path: "/quests", title: "Quest Board", message: "Quests will appear here once projects report their engineering state."},
     {key: "trading-post", path: "/trading-post", title: "Trading Post", message: "The Trading Post is not open for business yet."},
     {key: "expeditions", path: "/expeditions", title: "Expeditions", message: "No expeditions have been launched."},
     {key: "hall-of-fame", path: "/hall-of-fame", title: "Hall of Fame", message: "The Hall of Fame awaits its first champion."},
@@ -62,22 +57,40 @@ val notFound = fn(dataMode:str):http.Handler {
     }
 }
 
+val found = fn(page:str|nil, dataMode:str):http.Response {
+    match page {
+        nil => html(404, view.messagePage("", "Lost in the woods", "Not on the map",
+            "Nothing lives at that address. It may have been withdrawn or never existed. Head back to Headquarters and pick up the trail.", dataMode))
+        body => html(200, body)
+    }
+}
+
+/**
+ * The routes. In demo mode pages are drawn at the simulated clock and read the
+ * simulated observations; otherwise they use real time and real observations.
+ */
 export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handler {
+    val demo = dataMode == demoMode
+    val policy = policyModule.load(policyModule.configuredPath())
+    val freshness = state.policyFromConfig()
+    val context = fn():pages.Ctx {
+        val now = if (demo) { match clock.current(db) { nil => time.nowMs(); c => c.now } } else { time.nowMs() }
+        {db: db, origin: if (demo) { "simulated" } else { "real" }, now: now, dataMode: dataMode, policy: policy, freshness: freshness}
+    }
     val comingSoonRoutes = comingSoon /> map(fn(p:{key: str, path: str, title: str, message: str}):http.Route {
         ["GET", p.path, fn(request:http.Request):http.Response {
             html(200, view.messagePage(p.key, "Coming soon", p.title, p.message, dataMode))
         }]
     })
     http.router([
-        ["GET", "/", fn(request:http.Request):http.Response {
-            val potential = engine.potentialTotal(db)
-            html(200, view.homePage({
-                guilds: count(db, "guild"), projects: count(db, "project"),
-                observations: count(db, "observation"),
-                potentialXp: potential.potentialXp, quests: potential.quests,
-                earnedXp: ledger.organisationXp(db)
-            }, dataMode))
-        }],
+        ["GET", "/", fn(request:http.Request):http.Response { html(200, pages.home(context())) }],
+        ["GET", "/activity", fn(request:http.Request):http.Response { html(200, pages.activityPage(context())) }],
+        ["GET", "/guilds", fn(request:http.Request):http.Response { html(200, pages.guilds(context())) }],
+        ["GET", "/guilds/*id", fn(request:http.Request):http.Response { found(pages.guild(context(), (request.params.id ?? "")), dataMode) }],
+        ["GET", "/projects", fn(request:http.Request):http.Response { html(200, pages.projects(context(), request.query)) }],
+        ["GET", "/projects/*id", fn(request:http.Request):http.Response { found(pages.project(context(), (request.params.id ?? "")), dataMode) }],
+        ["GET", "/quests", fn(request:http.Request):http.Response { html(200, pages.quests(context(), request.query)) }],
+        ["GET", "/quests/*id", fn(request:http.Request):http.Response { found(pages.quest(context(), (request.params.id ?? "")), dataMode) }],
         ["GET", "/static/*rest", staticFile]
     ] + comingSoonRoutes + [
         ["GET", "/*rest", notFound(dataMode)]

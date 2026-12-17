@@ -1,0 +1,30 @@
+      <nav class="crumbs body-sm" aria-label="Breadcrumb"><a href="/quests">Quest Board</a> / {{title}}</nav>
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">{{categoryLabel}}</span>
+        <h1 id="page-title" class="headline-lg">{{title}}</h1>
+        <p class="muted"><a href="/projects/{{projectHref}}">{{projectName}}</a>{{#guildName}} · <a href="/guilds/{{guildHref}}">{{guildName}}</a>{{/guildName}}</p>
+        <p><span class="pill {{pillClass}}">{{statusLabel}}</span> <span class="num-lg">{{xp}} XP</span></p>
+        {{#reason}}<p class="muted">{{reason}}</p>{{/reason}}
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="what-title">
+          <h2 id="what-title" class="headline-sm">What needs to change</h2>
+          <p>{{why}}</p>
+          <dl class="facts">
+            <div><dt>Now</dt><dd class="mono">{{current}}</dd></div>
+            <div><dt>Approved target</dt><dd class="mono">{{target}}</dd></div>
+            <div><dt>Discovered</dt><dd>{{discovered}}</dd></div>
+          </dl>
+          <h2 class="headline-sm">Completion criteria</h2>
+          <ul class="plain">
+            {{#conditions}}<li><span class="pill {{pillClass}}">{{state}}</span><span>{{label}}</span><span class="body-sm muted">{{evidence}}</span></li>{{/conditions}}
+          </ul>
+        </section>
+        <section class="card" aria-labelledby="reward-title">
+          <h2 id="reward-title" class="headline-sm">Reward</h2>
+          <p class="num-lg">{{xp}} XP</p>
+          <p class="body-sm muted">Rule {{rule}} (scoring version {{ruleVersion}}). Awarded once, when the evidence confirms completion; no partial XP.</p>
+          {{#generationNote}}<p class="body-sm muted">{{generationNote}}</p>{{/generationNote}}
+          {{#hasGenerations}}<h2 class="headline-sm">History of this quest</h2><ul class="plain">{{#generations}}<li><a href="/quests/{{href}}">Generation {{generation}}</a><span class="body-sm muted">{{statusLabel}}</span></li>{{/generations}}</ul>{{/hasGenerations}}
+        </section>
+      </div>

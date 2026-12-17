@@ -1,0 +1,30 @@
+      <nav class="crumbs body-sm" aria-label="Breadcrumb"><a href="/guilds">Guild Hall</a> / {{name}}</nav>
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Guild HQ</span>
+        <h1 id="page-title" class="headline-lg">{{name}}</h1>
+        {{#motto}}<p class="muted"><em>{{motto}}</em></p>{{/motto}}
+        {{#description}}<p class="muted">{{description}}</p>{{/description}}
+      </section>
+      <section class="stats" aria-label="Guild standing">
+        <div class="card stat"><span class="eyebrow muted">{{seasonName}} XP</span><span class="num-lg">{{seasonXp}} XP</span><span class="body-sm muted">{{rankNote}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Lifetime XP</span><span class="num-lg">{{lifetimeXp}} XP</span></div>
+        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Projects</span><span class="num-lg">{{projectCount}}</span></div>
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="quests-title">
+          <h2 id="quests-title" class="headline-sm">Available quests</h2>
+          {{#hasQuests}}{{{questList}}}{{/hasQuests}}
+          {{^hasQuests}}<p class="muted">No open quests: every approved target is met, or the data is not yet trustworthy.</p>{{/hasQuests}}
+        </section>
+        <section class="card" aria-labelledby="projects-title">
+          <h2 id="projects-title" class="headline-sm">Owned projects</h2>
+          {{#hasProjects}}<ul class="plain">{{#projects}}<li><a href="/projects/{{href}}">{{name}}</a><span class="body-sm muted">{{lifetimeXp}} XP</span></li>{{/projects}}</ul>{{/hasProjects}}
+          {{^hasProjects}}<p class="muted">This guild owns no projects.</p>{{/hasProjects}}
+        </section>
+      </div>
+      <section class="card" aria-labelledby="recent-title">
+        <h2 id="recent-title" class="headline-sm">Recent accomplishments</h2>
+        {{#hasRecent}}{{{recent}}}{{/hasRecent}}
+        {{^hasRecent}}<p class="muted">No accomplishments yet.</p>{{/hasRecent}}
+      </section>

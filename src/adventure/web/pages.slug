@@ -1,0 +1,372 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val std = import("slug.std")
+val {map, filter, reduce, find, contains} = std
+val view = import("adventure.web.view")
+val format = import("adventure.web.format")
+val portfolio = import("adventure.domain.portfolio")
+val state = import("adventure.intelligence.state")
+val policyModule = import("adventure.policy.policy")
+val version = import("adventure.policy.version")
+val evidence = import("adventure.opportunity.evidence")
+val engine = import("adventure.opportunity.engine")
+val board = import("adventure.opportunity.board")
+val season = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+val activity = import("adventure.game.activity")
+
+/**
+ * The pages: each reads what it needs, turns it into display values and renders
+ * a template. `now` and `origin` come from the caller, so the demo (which lives
+ * in simulated time and has simulated observations) and a real installation use
+ * the same code. A page for something that does not exist returns nil, and the
+ * router answers with the 404 page.
+ */
+export type Ctx = {
+    db: sqlite.Database, origin: str, now: num, dataMode: str,
+    policy: policyModule.Policy, freshness: state.Policy
+}
+
+val words = fn(text:str):str { string.join(string.split(text, "_"), " ") }
+
+val pillFor = fn(status:str):str {
+    if (status == "available" || status == "known" || status == "completed") { "good" }
+    else if (status == "partially_satisfied" || status == "stale" || status == "unavailable" || status == "unverifiable") { "warn" }
+    else { "neutral" }
+}
+
+val take = fn<T>(items:list<T>, n:num):list<T> { if (len(items) <= n) { items } else { items[0:n] } }
+
+val openStatuses:list<str> = ["available", "partially_satisfied"]
+
+// Quests
+
+val questTitle = fn(q:engine.Opportunity):str {
+    if (q.category == "dependency_upgrade") { "Upgrade ${q.subject} to ${q.target}" }
+    else if (q.category == "jvm_migration") { "Migrate to Java ${q.target}" }
+    else { "Resolve ${q.size} finding ${q.subject}" }
+}
+
+val questItem = fn(l:board.Listing):any {
+    val q = l.quest
+    {
+        href: format.segment(q.id), title: questTitle(q), projectName: l.projectName,
+        projectHref: format.segment(q.projectId), guildName: l.guildName,
+        guildHref: format.segment(l.guildId ?? ""), categoryLabel: format.categoryLabel(q.category),
+        statusLabel: format.statusLabel(q.status), pillClass: pillFor(q.status), xp: q.baseXp, reason: q.reason
+    }
+}
+
+val questList = fn(listings:list<board.Listing>):str {
+    view.fragment("quest-list", {quests: listings /> map(questItem)})
+}
+
+// Activity
+
+val headline = fn(e:activity.Entry):str {
+    if (e.category == "dependency_upgrade") { "upgraded ${e.subject} to ${e.target}" }
+    else if (e.category == "jvm_migration") { "migrated to Java ${e.target}" }
+    else { "resolved ${e.size} finding ${e.subject}" }
+}
+
+val feed = fn(ctx:Ctx, entries:list<activity.Entry>):str {
+    view.fragment("activity-list", {entries: entries /> map(fn(e:activity.Entry):any {
+        {
+            xp: e.xp, paid: e.xp > 0, projectName: e.projectName, projectHref: format.segment(e.projectId),
+            headline: headline(e), guildName: e.guildName, guildHref: format.segment(e.guildId ?? ""),
+            when: format.date(e.occurredAt), ago: format.ago(ctx.now, e.occurredAt)
+        }
+    })})
+}
+
+// Guilds and seasons
+
+type Standing = {guild: portfolio.Guild, seasonXp: num, lifetimeXp: num, projects: num, potentialXp: num, quests: num}
+
+val currentSeason = fn(ctx:Ctx):season.Season|nil { season.at(ctx.db, ctx.now) }
+
+val standings = fn(ctx:Ctx):list<Standing> {
+    val s = currentSeason(ctx)
+    val rows = portfolio.listGuilds(ctx.db) /> map(fn(g:portfolio.Guild):Standing {
+        val potential = engine.potentialForGuild(ctx.db, g.id)
+        val earned:num = match s { nil => 0; x => ledger.guildSeasonXp(ctx.db, g.id, x.id) }
+        {
+            guild: g,
+            seasonXp: earned,
+            lifetimeXp: ledger.guildLifetimeXp(ctx.db, g.id),
+            projects: len(portfolio.projectsOf(ctx.db, g.id)),
+            potentialXp: potential.potentialXp, quests: potential.quests
+        }
+    })
+    std.sort(rows, fn(a:Standing, b:Standing):bool { a.seasonXp > b.seasonXp })
+}
+
+val seasonLine = fn(ctx:Ctx):str {
+    match currentSeason(ctx) {
+        nil => "No season is running: XP still counts towards lifetime totals."
+        s => "${s.name} · ends ${format.date(s.endsAt)} (in ${format.span(s.endsAt - ctx.now)})"
+    }
+}
+
+val seasonName = fn(ctx:Ctx):str { match currentSeason(ctx) { nil => "No season"; s => s.name } }
+
+val options = fn(items:list<{value: str, label: str}>, chosen:str):list<any> {
+    items /> map(fn(i):any { {value: i.value, label: i.label, selected: i.value == chosen} })
+}
+
+val guildOptions = fn(ctx:Ctx, chosen:str):list<any> {
+    options(portfolio.listGuilds(ctx.db) /> map(fn(g:portfolio.Guild):{value: str, label: str} { {value: g.id, label: g.name} }), chosen)
+}
+
+val parameter = fn(query:map<str, str>, name:str):str { query[name] ?? "" }
+
+export val home = fn(ctx:Ctx):str {
+    val potential = engine.potentialTotal(ctx.db)
+    val featured = board.list(ctx.db, openStatuses)
+    val recent = activity.recent(ctx.db, 6)
+    val ranked = standings(ctx)
+    val projectTotal = ranked /> reduce(0, fn(a:num, r:Standing):num { a + r.projects })
+    val s = currentSeason(ctx)
+    val seasonNote:str = match s { nil => "XP counts towards lifetime totals"; x => "ends in ${format.span(x.endsAt - ctx.now)}" }
+    view.page("home", "Adventure Headquarters", ctx.dataMode, "home", {
+        dataMode: ctx.dataMode,
+        observations: (sqlite.query(ctx.db, "SELECT count(*) AS n FROM observation") as list<{n: num}>)[0].n,
+        potentialXp: potential.potentialXp, quests: potential.quests, earnedXp: ledger.organisationXp(ctx.db),
+        seasonName: seasonName(ctx), seasonNote: seasonNote, projectsLine: "${format.count(projectTotal, "project")} in ${format.count(len(ranked), "guild")}", questsLine: format.count(potential.quests, "quest"),
+        hasFeatured: len(featured) > 0, featured: questList(take(featured, 5)),
+        hasStandings: len(ranked) > 0,
+        standings: ranked /> map(fn(r:Standing):any { {name: r.guild.name, href: format.segment(r.guild.id), seasonXp: r.seasonXp} }),
+        hasRecent: len(recent) > 0, recent: feed(ctx, recent)
+    })
+}
+
+export val activityPage = fn(ctx:Ctx):str {
+    val entries = activity.recent(ctx.db, 50)
+    view.page("activity", "Activity", ctx.dataMode, "activity", {hasEntries: len(entries) > 0, feed: feed(ctx, entries)})
+}
+
+export val guilds = fn(ctx:Ctx):str {
+    val ranked = standings(ctx)
+    view.page("guilds", "Guild Hall", ctx.dataMode, "guilds", {
+        seasonLine: seasonLine(ctx), hasGuilds: len(ranked) > 0,
+        guilds: ranked /> map(fn(r:Standing):any {
+            {
+                href: format.segment(r.guild.id), name: r.guild.name, motto: r.guild.motto, seasonXp: r.seasonXp,
+                lifetimeXp: r.lifetimeXp, projects: r.projects, potentialXp: r.potentialXp
+            }
+        })
+    })
+}
+
+export val guild = fn(ctx:Ctx, id:str):str|nil {
+    val found = portfolio.findGuild(ctx.db, id)
+    if (found == nil) { return nil }
+    val g = found as portfolio.Guild
+    val ranked = standings(ctx)
+    val mine = find(ranked, fn(r:Standing):bool { r.guild.id == g.id })
+    val mineXp:num = match mine { nil => 0; m => m.seasonXp }
+    val mineLife:num = match mine { nil => 0; m => m.lifetimeXp }
+    val minePotential:num = match mine { nil => 0; m => m.potentialXp }
+    val mineQuests:num = match mine { nil => 0; m => m.quests }
+    val rank = len(ranked /> filter(fn(r:Standing):bool { r.seasonXp > mineXp }))
+    val quests = board.list(ctx.db, openStatuses, g.id)
+    val recent = activity.forGuild(ctx.db, g.id, 8)
+    val owned = portfolio.projectsOf(ctx.db, g.id)
+    view.page("guilds", g.name, ctx.dataMode, "guild", {
+        name: g.name, motto: g.motto, description: g.description, seasonName: seasonName(ctx),
+        seasonXp: mineXp, lifetimeXp: mineLife,
+        rankNote: "ranked ${rank + 1} of ${len(ranked)} this season",
+        potentialXp: minePotential, questsLine: format.count(mineQuests, "quest"), projectCount: len(owned),
+        hasQuests: len(quests) > 0, questList: questList(take(quests, 10)),
+        hasProjects: len(owned) > 0,
+        projects: owned /> map(fn(p:portfolio.Project):any {
+            {name: p.name, href: format.segment(p.id), lifetimeXp: ledger.lifetimeXp(ctx.db, p.id)}
+        }),
+        hasRecent: len(recent) > 0, recent: feed(ctx, recent)
+    })
+}
+
+// Projects
+
+val dataHealth = fn(states:list<state.State>):{label: str, pill: str} {
+    val seen = states /> filter(fn(s:state.State):bool { s.status != "unknown" && s.status != "not_applicable" })
+    if (len(seen) == 0) { {label: "No data", pill: "neutral"} }
+    else if (len(seen /> filter(fn(s) { s.status == "unavailable" })) > 0) { {label: "Unavailable", pill: "warn"} }
+    else if (len(seen /> filter(fn(s) { s.status == "stale" })) > 0) { {label: "Stale", pill: "warn"} }
+    else { {label: "Fresh", pill: "good"} }
+}
+
+export val projects = fn(ctx:Ctx, query:map<str, str>):str {
+    val guildFilter = parameter(query, "guild")
+    val text = parameter(query, "q")
+    val needle = string.lower(string.trim(text))
+    val all = sqlite.query(ctx.db, "SELECT p.id, p.name, g.id AS guild_id, g.name AS guild_name FROM project p LEFT JOIN project_ownership w ON w.project_id = p.id AND w.to_at IS NULL LEFT JOIN guild g ON g.id = w.guild_id ORDER BY p.name") as list<{id: str, name: str, guild_id: str|nil, guild_name: str|nil}>
+    val matching = all /> filter(fn(r):bool {
+        (guildFilter == "" || r.guild_id == guildFilter)
+            && (needle == "" || len(string.split(string.lower(r.name), needle)) > 1)
+    })
+    val rows = matching /> map(fn(r):any {
+        val potential = engine.potentialForProject(ctx.db, r.id)
+        val health = dataHealth(state.projectState(ctx.db, r.id, ctx.origin, ctx.now, ctx.freshness))
+        {
+            name: r.name, href: format.segment(r.id), guildName: r.guild_name, guildHref: format.segment(r.guild_id ?? ""),
+            lifetimeXp: ledger.lifetimeXp(ctx.db, r.id), potentialXp: potential.potentialXp, quests: potential.quests,
+            dataLabel: health.label, dataClass: health.pill
+        }
+    })
+    view.page("projects", "Projects", ctx.dataMode, "projects", {
+        q: text, guildOptions: guildOptions(ctx, guildFilter), hasProjects: len(rows) > 0, projects: rows
+    })
+}
+
+val kindsAlwaysShown:list<str> = ["dependency_inventory", "jvm_version", "static_analysis_finding"]
+
+val stateRow = fn(ctx:Ctx, s:state.State):any {
+    val observed = match s.observation { nil => "never observed"; o => "observed ${format.ago(ctx.now, o.observedAt)}" }
+    val partial = if (s.complete == false) { "; partial data" } else { "" }
+    val failed = if (s.lastRunFailed) { "; last collection failed" } else { "" }
+    {kindLabel: words(s.kind), label: words(s.status), pillClass: pillFor(s.status), note: observed + partial + failed}
+}
+
+val standing = fn(ctx:Ctx, d:evidence.Dep):str {
+    match ctx.policy.dependencyTargets[d.name] {
+        nil => "No approved target"
+        t => if (version.isBelow(d.version, t)) { "Below target" } else { "At or above target" }
+    }
+}
+
+export val project = fn(ctx:Ctx, id:str):str|nil {
+    val found = portfolio.findProject(ctx.db, id)
+    if (found == nil) { return nil }
+    val p = found as portfolio.Project
+    val owner = match portfolio.currentOwner(ctx.db, p.id) { nil => nil; gid => portfolio.findGuild(ctx.db, gid) }
+    val s = currentSeason(ctx)
+    val seasonXp:num = match s { nil => 0; x => ledger.seasonXpForProject(ctx.db, p.id, x.id) }
+    val ownerName:str|nil = match owner { nil => nil; g => g.name }
+    val ownerHref:str = match owner { nil => ""; g => format.segment(g.id) }
+    val potential = engine.potentialForProject(ctx.db, p.id)
+    val states = state.projectState(ctx.db, p.id, ctx.origin, ctx.now, ctx.freshness)
+    val c = evidence.contextFor(ctx.db, p.id, ctx.origin, ctx.now, ctx.policy, ctx.freshness)
+    val deps = match c.deps.observation { nil => []; o => evidence.dependenciesIn(o) }
+    val jvmLine = match c.jvm.observation {
+        nil => nil
+        o => {
+            val j = evidence.jvmIn(o)
+            "Java: build ${j.build}, compile target ${j.target}, runtime ${j.runtime} (approved LTS ${ctx.policy.jvmApprovedLts})."
+        }
+    }
+    val findingLine = match c.findings.observation {
+        nil => nil
+        o => {
+            val fs = evidence.findingsIn(o)
+            val open = len(fs /> filter(fn(f) { f.status == "open" }))
+            "Static analysis: $open open finding(s), ${len(fs) - open} suppressed or accepted."
+        }
+    }
+    val quests = board.list(ctx.db, openStatuses) /> filter(fn(l:board.Listing):bool { l.quest.projectId == p.id })
+    val recent = activity.forProject(ctx.db, p.id, 8)
+    val history = portfolio.ownershipHistory(ctx.db, p.id)
+    view.page("projects", p.name, ctx.dataMode, "project", {
+        name: p.name, description: p.description, guildName: ownerName, guildHref: ownerHref,
+        lifetimeXp: ledger.lifetimeXp(ctx.db, p.id), seasonName: seasonName(ctx),
+        seasonXp: seasonXp,
+        potentialXp: potential.potentialXp, questsLine: format.count(potential.quests, "quest"),
+        hasQuests: len(quests) > 0, questList: questList(quests),
+        states: states /> filter(fn(x:state.State):bool { x.status != "unknown" || contains(kindsAlwaysShown, x.kind) }) /> map(fn(x) { stateRow(ctx, x) }),
+        jvmLine: jvmLine, findingLine: findingLine,
+        hasDeps: len(deps) > 0,
+        deps: deps /> map(fn(d:evidence.Dep):any {
+            {name: d.name, version: d.version, target: ctx.policy.dependencyTargets[d.name] ?? "none", standing: standing(ctx, d)}
+        }),
+        hasRecent: len(recent) > 0, recent: feed(ctx, recent),
+        owners: history /> map(fn(o:portfolio.Ownership):any {
+            val name:str = match portfolio.findGuild(ctx.db, o.guildId) { nil => o.guildId; g => g.name }
+            val span:str = match o.to { nil => "since ${format.date(o.from)}"; t => "${format.date(o.from)} to ${format.date(t)}" }
+            {name: name, href: format.segment(o.guildId), span: span}
+        })
+    })
+}
+
+// Quests
+
+val categoryChoices:list<{value: str, label: str}> = [
+    {value: "dependency_upgrade", label: "Dependency upgrades"},
+    {value: "jvm_migration", label: "JVM migrations"},
+    {value: "static_analysis_finding", label: "Static analysis findings"}
+]
+
+val statusChoices:list<{value: str, label: str}> = [
+    {value: "open", label: "Open quests"},
+    {value: "unverifiable", label: "Unverifiable"},
+    {value: "completed", label: "Completed"},
+    {value: "all", label: "Everything"}
+]
+
+val statusesFor = fn(choice:str):list<str> {
+    if (choice == "unverifiable") { ["unverifiable"] }
+    else if (choice == "completed") { ["completed"] }
+    else if (choice == "all") { [] }
+    else { openStatuses }
+}
+
+export val quests = fn(ctx:Ctx, query:map<str, str>):str {
+    val status = parameter(query, "status")
+    val category = parameter(query, "category")
+    val guildFilter = parameter(query, "guild")
+    val found = board.list(ctx.db, statusesFor(status), if (guildFilter == "") { nil } else { guildFilter }, if (category == "") { nil } else { category })
+    view.page("quests", "Quest Board", ctx.dataMode, "quests", {
+        statusOptions: options(statusChoices, if (status == "") { "open" } else { status }),
+        categoryOptions: options(categoryChoices, category), guildOptions: guildOptions(ctx, guildFilter),
+        count: format.count(len(found), "quest"), totalXp: found /> reduce(0, fn(a:num, l:board.Listing):num { a + l.quest.baseXp }),
+        hasQuests: len(found) > 0, questList: questList(take(found, 200))
+    })
+}
+
+val conditionNames = fn(category:str):list<str> {
+    if (category == "dependency_upgrade") { ["resolved_at_target"] }
+    else if (category == "jvm_migration") { ["build_at_target", "compile_target_at_target", "runtime_at_target"] }
+    else { ["finding_resolved"] }
+}
+
+val conditionLabel = fn(q:engine.Opportunity, name:str):str {
+    if (name == "resolved_at_target") { "${q.subject} is at or above ${q.target}" }
+    else if (name == "build_at_target") { "The build uses Java ${q.target} or newer" }
+    else if (name == "compile_target_at_target") { "Code compiles for Java ${q.target} or newer" }
+    else if (name == "runtime_at_target") { "The runtime is Java ${q.target} or newer" }
+    else { "The finding is gone from an unchanged analysis (suppression does not count)" }
+}
+
+val whyText = fn(q:engine.Opportunity):str {
+    if (q.category == "dependency_upgrade") { "${q.subject} is below the approved version. Upgrading it to ${q.target} brings the project back in line with the approved technology targets." }
+    else if (q.category == "jvm_migration") { "The build, the compile target and the runtime should all reach Java ${q.target}, the approved long-term support release." }
+    else { "Static analysis reports an open ${q.size} finding (${q.subject}). Fixing it removes the finding; suppressing it is not a fix." }
+}
+
+export val quest = fn(ctx:Ctx, id:str):str|nil {
+    val found = board.find(ctx.db, id)
+    if (found == nil) { return nil }
+    val l = found as board.Listing
+    val q = l.quest
+    val recorded = board.conditions(ctx.db, q.id)
+    val shown = conditionNames(q.category) /> map(fn(name:str):any {
+        match find(recorded, fn(r:board.Condition):bool { r.name == name && r.satisfied }) {
+            nil => {label: conditionLabel(q, name), state: "Pending", pillClass: "neutral", evidence: "Not yet verified"}
+            r => {
+                label: conditionLabel(q, name), state: "Met", pillClass: "good",
+                evidence: "Verified by ${r.collector ?? "a collector"}, observed ${format.date(r.observedAt ?? 0)}"
+            }
+        }
+    })
+    val all = board.generations(ctx.db, q.key)
+    view.page("quests", questTitle(q), ctx.dataMode, "quest", {
+        title: questTitle(q), categoryLabel: format.categoryLabel(q.category), projectName: l.projectName,
+        projectHref: format.segment(q.projectId), guildName: l.guildName, guildHref: format.segment(l.guildId ?? ""),
+        statusLabel: format.statusLabel(q.status), pillClass: pillFor(q.status), xp: q.baseXp, reason: q.reason,
+        why: whyText(q), current: q.current, target: q.target, discovered: format.date(q.discoveredAt),
+        conditions: shown, rule: q.rule, ruleVersion: q.ruleVersion,
+        hasGenerations: len(all) > 1,
+        generations: all /> map(fn(g:board.Listing):any {
+            {href: format.segment(g.quest.id), generation: g.quest.generation, statusLabel: format.statusLabel(g.quest.status)}
+        })
+    })
+}

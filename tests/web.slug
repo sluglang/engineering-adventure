@@ -39,7 +39,7 @@ export val homeRendersTheShellAndLiveCounts = fn() {
     test.assertEqual(r.status, 200)
     val body = text(r)
     test.assertTrue(has(body, "Every project has a quest."))
-    test.assertTrue(has(body, "<span class=\"num-lg\">1</span>"))
+    test.assertTrue(has(body, "What have we accomplished recently?"))
     test.assertTrue(has(body, "aria-current=\"page\""))
     test.assertTrue(has(body, "No data sources connected"))
     test.assertTrue(has(body, "Unclaimed Treasure"))
@@ -59,9 +59,9 @@ export val plannedAreasRenderInsideTheShell = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val h = app.handler(d)
-    val r = get(h, "/quests") as {status: num}
+    val r = get(h, "/trading-post") as {status: num}
     test.assertEqual(r.status, 200)
-    test.assertTrue(has(text(r), "Quest Board"))
+    test.assertTrue(has(text(r), "Trading Post"))
     test.assertTrue(has(text(r), "Coming soon"))
 }
 

@@ -4,9 +4,20 @@ val str = import("slug.string")
  * Files embedded at compile time from `assets/`. `asset` needs literal names,
  * so every served file is listed here once.
  */
-export val layoutTemplate:str = str.fromBytes(asset("templates/layout.mustache"))
-export val homeTemplate:str = str.fromBytes(asset("templates/home.mustache"))
-export val placeholderTemplate:str = str.fromBytes(asset("templates/placeholder.mustache"))
+export val templates:map<str, str> = {
+    "layout": str.fromBytes(asset("templates/layout.mustache")),
+    "home": str.fromBytes(asset("templates/home.mustache")),
+    "placeholder": str.fromBytes(asset("templates/placeholder.mustache")),
+    "activity": str.fromBytes(asset("templates/activity.mustache")),
+    "activity-list": str.fromBytes(asset("templates/activity-list.mustache")),
+    "guilds": str.fromBytes(asset("templates/guilds.mustache")),
+    "guild": str.fromBytes(asset("templates/guild.mustache")),
+    "projects": str.fromBytes(asset("templates/projects.mustache")),
+    "project": str.fromBytes(asset("templates/project.mustache")),
+    "quests": str.fromBytes(asset("templates/quests.mustache")),
+    "quest": str.fromBytes(asset("templates/quest.mustache")),
+    "quest-list": str.fromBytes(asset("templates/quest-list.mustache"))
+}
 
 /**
  * Static files served under /static/, keyed by the path after that prefix.

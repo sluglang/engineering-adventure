@@ -98,3 +98,8 @@ val percent = fn(c:str):str {
 export val segment = fn(text:str):str {
     string.chars(text) /> map(fn(c) { if (isSafe(c)) { c } else { percent(c) } }) /> string.join
 }
+
+/**
+ * "1 project", "2 projects".
+ */
+export val count = fn(n:num, noun:str):str { if (n == 1) { "$n $noun" } else { "$n ${noun}s" } }

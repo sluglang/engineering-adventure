@@ -1,0 +1,204 @@
+val test = import("slug.test")
+val time = import("slug.time")
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val str = import("slug.string")
+val bytes = import("slug.bytes")
+val http = import("slug.net.http")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val obs = import("adventure.intelligence.observation")
+val seasons = import("adventure.game.season")
+val completion = import("adventure.opportunity.completion")
+val policyModule = import("adventure.policy.policy")
+val app = import("adventure.web.app")
+
+val hour = 3600000
+val day = 24 * hour
+val spring = "org.springframework.boot:spring-boot-starter-web"
+val policy = policyModule.defaults()
+
+val get = fn(handle:http.Handler, path:str, params:map<str, str> = {}, query:map<str, str> = {}):http.Response {
+    val request:http.Request = {method: "GET", path: path, query: query, headers: {}, params: params, body: nil}
+    handle(request)
+}
+
+val text = fn(answer:any|nil):str {
+    val a = answer as {status: num, headers: map<str, str>|nil, body: str|bytes|nil}
+    match a.body {
+        b:str => b
+        b:bytes => str.fromBytes(b)
+        _ => ""
+    }
+}
+
+val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), str.toBytes(needle)) != nil }
+
+val status = fn(r:http.Response):num { (r as {status: num}).status }
+
+val observe = fn(d:sqlite.Database, kind:str, at:num, payload:map<str, any>) {
+    obs.ingest(d, {
+        projectId: "p1", collector: "sim", kind: kind, origin: "real",
+        observedAt: at, collectedAt: at + 1, revision: nil, complete: true, payload: payload as map<str, json.Json>
+    })
+}
+
+val inventory = fn(v:str):map<str, any> { {dependencies: [{name: spring, version: v, direct: true}]} }
+
+val cycle = fn(d:sqlite.Database, now:num) { completion.cycle(d, "p1", "real", now, policy) }
+
+// A guild with one project that has earned XP, regressed and so has a
+// generation-2 quest, plus a hostile finding id to check escaping.
+val world = fn(now:num):sqlite.Database {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0, nil, "Measure twice")
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    seasons.create(d, "s1", "Season I", now - 10 * day, now + 20 * day)
+    val t = now - 5 * day
+    observe(d, "dependency_inventory", t, inventory("3.1.12"))
+    cycle(d, t + 1000)
+    observe(d, "dependency_inventory", t + hour, inventory("3.2.12"))
+    cycle(d, t + hour + 1000)
+    observe(d, "dependency_inventory", t + 2 * hour, inventory("3.1.12"))
+    cycle(d, t + 2 * hour + 1000)
+    observe(d, "static_analysis_finding", t + 2 * hour, {analysisFingerprint: "f", findings: [{id: "<script>alert(1)</script>", severity: "major", rule: "r", status: "open"}]})
+    observe(d, "dependency_inventory", now - hour, inventory("3.1.12"))
+    observe(d, "static_analysis_finding", now - hour, {analysisFingerprint: "f", findings: [{id: "<script>alert(1)</script>", severity: "major", rule: "r", status: "open"}]})
+    cycle(d, now - hour + 1000)
+    d
+}
+
+val now = time.nowMs()
+
+val id2 = "p1:dependency:$spring#2"
+
+export val dump = fn() {
+    val d = world(now)
+    println(text(get(app.handler(d), "/")))
+    println(sqlite.query(d, "select id,status,reason,base_xp from opportunity"))
+    println(sqlite.query(d, "select * from engineering_event"))
+}
+
+@test
+export val headquartersShowsSeasonStandingsFeaturedQuestsAndCelebrations = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val body = text(get(app.handler(d), "/"))
+    test.assertTrue(has(body, "Season I"))
+    test.assertTrue(has(body, "What can we accomplish next?"))
+    test.assertTrue(has(body, "Upgrade org.springframework"))
+    test.assertTrue(has(body, "+15 XP"))
+    test.assertTrue(has(body, "upgraded org.springframework.boot:spring-boot-starter-web to"))
+    test.assertTrue(has(body, "Underwriting"))
+}
+
+@test
+export val activityListsEveryAccomplishmentWithItsGuild = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val r = get(app.handler(d), "/activity")
+    test.assertEqual(status(r), 200)
+    test.assertTrue(has(text(r), "Recent accomplishments"))
+    test.assertTrue(has(text(r), "/guilds/g1"))
+    test.assertTrue(has(text(r), "days ago"))
+}
+
+@test
+export val guildPagesShowTheDirectoryAndTheHQ = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    val hall = text(get(h, "/guilds"))
+    test.assertTrue(has(hall, "Underwriting"))
+    test.assertTrue(has(hall, "Measure twice"))
+    test.assertTrue(has(hall, "Claims"))
+    val hq = get(h, "/guilds/g1")
+    test.assertEqual(status(hq), 200)
+    test.assertTrue(has(text(hq), "Guild HQ"))
+    test.assertTrue(has(text(hq), "Engine"))
+    test.assertTrue(has(text(hq), "ranked 1 of 2"))
+    test.assertEqual(status(get(h, "/guilds/nope")), 404)
+}
+
+@test
+export val projectsDirectoryFiltersAndTheCharacterSheetShowsTheEstate = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    test.assertTrue(has(text(get(h, "/projects")), "Engine"))
+    test.assertFalse(has(text(get(h, "/projects", {}, {guild: "g2"})), "/projects/p1"))
+    test.assertTrue(has(text(get(h, "/projects", {}, {q: "eng"})), "/projects/p1"))
+    test.assertFalse(has(text(get(h, "/projects", {}, {q: "zzz"})), "/projects/p1"))
+    val sheet = get(h, "/projects/p1")
+    test.assertEqual(status(sheet), 200)
+    val body = text(sheet)
+    test.assertTrue(has(body, "Project Character Sheet"))
+    test.assertTrue(has(body, "Lifetime XP"))
+    test.assertTrue(has(body, "Below target"))
+    test.assertTrue(has(body, "Ownership history"))
+    test.assertEqual(status(get(h, "/projects/zzz")), 404)
+}
+
+@test
+export val questBoardFiltersAndExplainsEachQuest = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    val board = text(get(h, "/quests"))
+    test.assertTrue(has(board, "Engineering opportunities"))
+    test.assertTrue(has(board, "Resolve major finding"))
+    test.assertFalse(has(text(get(h, "/quests", {}, {category: "jvm_migration"})), "Resolve major finding"))
+    test.assertTrue(has(text(get(h, "/quests", {}, {status: "completed"})), "Upgrade org.springframework"))
+    test.assertEqual(status(get(h, "/quests/nope")), 404)
+}
+
+@test
+export val aSecondGenerationQuestHasItsOwnDetailPageAndHistory = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val r = get(app.handler(d), "/quests/$id2")
+    test.assertEqual(status(r), 200)
+    val body = text(r)
+    test.assertTrue(has(body, "Completion criteria"))
+    test.assertTrue(has(body, "History of this quest"))
+    test.assertTrue(has(body, "Generation 1"))
+    test.assertTrue(has(body, "%232"))
+    test.assertTrue(has(body, "no reward"))
+    test.assertTrue(has(body, "0 XP"))
+}
+
+@test
+export val completedQuestsShowTheEvidenceThatVerifiedThem = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val body = text(get(app.handler(d), "/quests/p1:dependency:$spring"))
+    test.assertTrue(has(body, "Completed"))
+    test.assertTrue(has(body, "Verified by sim"))
+    test.assertTrue(has(body, "15 XP"))
+}
+
+@test
+export val collectorSuppliedTextIsEscapedEverywhere = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    test.assertFalse(has(text(get(h, "/quests")), "<script>alert"))
+    test.assertTrue(has(text(get(h, "/quests")), "&lt;script&gt;"))
+    test.assertFalse(has(text(get(h, "/projects/p1")), "<script>alert"))
+}
+
+@test
+export val demoPagesDrawAtTheSimulatedClock = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    db.claimMode(d, "demo")
+    p.createGuild(d, "g1", "Underwriting", 0)
+    seasons.create(d, "s1", "Season I", 1000, 1000 + 30 * day)
+    sqlite.exec(d, "INSERT INTO app_meta (key, value) VALUES ('sim_tick', '1'), ('sim_now', '5000')")
+    val body = text(get(app.handler(d, app.demoMode), "/guilds"))
+    test.assertTrue(has(body, "Season I"))
+    test.assertTrue(has(body, "29 days"))
+}

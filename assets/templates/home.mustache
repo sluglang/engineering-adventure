@@ -9,20 +9,32 @@
       </section>
 
       <section aria-label="The realm at a glance" class="stats">
-        <div class="card stat"><span class="eyebrow muted">Guilds</span><span class="num-lg">{{guilds}}</span></div>
-        <div class="card stat"><span class="eyebrow muted">Projects</span><span class="num-lg">{{projects}}</span></div>
-        <div class="card stat"><span class="eyebrow muted">Observations</span><span class="num-lg">{{observations}}</span></div>
-        <div class="card stat"><span class="eyebrow muted">XP earned</span><span class="num-lg">{{earnedXp}} XP</span><span class="body-sm muted">awarded for verified improvements</span></div>
-        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{quests}} quests</span></div>
+        <div class="card stat"><span class="eyebrow muted">Season</span><span class="headline-sm accent">{{seasonName}}</span><span class="body-sm muted">{{seasonNote}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">XP earned</span><span class="num-lg">{{earnedXp}} XP</span><span class="body-sm muted">across {{projectsLine}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Observations</span><span class="num-lg">{{observations}}</span><span class="body-sm muted">collected from the estate</span></div>
       </section>
 
       <div class="grid-2">
-        <section class="card empty" aria-labelledby="next-title">
+        <section class="card" aria-labelledby="next-title">
           <h2 id="next-title" class="headline-sm">What can we accomplish next?</h2>
-          <p class="muted">No quests have been discovered yet. Quests are found automatically by comparing each project's engineering state with the approved technology targets, so there is nothing to report or accept by hand.</p>
+          {{#hasFeatured}}{{{featured}}}<p class="body-sm"><a href="/quests">See every quest</a></p>{{/hasFeatured}}
+          {{^hasFeatured}}<p class="muted">No quests have been discovered yet. Quests are found automatically by comparing each project's engineering state with the approved technology targets, so there is nothing to report or accept by hand.</p>{{/hasFeatured}}
         </section>
-        <section class="card empty" aria-labelledby="done-title">
-          <h2 id="done-title" class="headline-sm">What have we accomplished recently?</h2>
-          <p class="muted">Completed improvements will be celebrated here.</p>
+        <section class="card" aria-labelledby="standings-title">
+          <h2 id="standings-title" class="headline-sm">How is each guild doing?</h2>
+          {{#hasStandings}}
+          <ol class="standings">
+            {{#standings}}<li><a href="/guilds/{{href}}">{{name}}</a><span class="num-lg">{{seasonXp}} XP</span></li>{{/standings}}
+          </ol>
+          <p class="body-sm muted">Season XP, earned while the guild owned the project.</p>
+          {{/hasStandings}}
+          {{^hasStandings}}<p class="muted">No guilds yet.</p>{{/hasStandings}}
         </section>
       </div>
+
+      <section class="card" aria-labelledby="done-title">
+        <h2 id="done-title" class="headline-sm">What have we accomplished recently?</h2>
+        {{#hasRecent}}{{{recent}}}<p class="body-sm"><a href="/activity">See all activity</a></p>{{/hasRecent}}
+        {{^hasRecent}}<p class="muted">Completed improvements will be celebrated here.</p>{{/hasRecent}}
+      </section>

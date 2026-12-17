@@ -170,6 +170,21 @@ for "latest observation" instead of the whole history took 24 s to 14 s, and
 SQLite's synchronous mode barely mattered (14 s to 12 s). A way to profile a
 Slug program (time per function) would make this kind of tuning much easier.
 
+### 19. Type inference around `match` and record literals
+"this match has no type: annotate the values it uses" appeared for any
+`match` whose arms differ in shape (nil vs a record, or inside a record
+literal), and for a `map<str, any>` annotation on a record literal with mixed
+value types ("expected map<str, any>, got map<str, num|str|nil>"). The
+messages are good; the surprise is that `map<str, any>` is not accepted for a
+mixed record literal, so views need `any`. A note in the language guide on
+the idiom (bind with a type first) would save the trial and error.
+
+### 20. Missing small collection helpers
+No `take`, `indexOf`, `sortBy`, string `contains`, or percent-encoding helper
+in the standard modules; each took a few lines to write (`std.sort` with a
+comparator is there). Percent-encoding matters for any server that builds
+links from ids, so a `slug.net.http` or `slug.url` `encode` would help.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

@@ -1,0 +1,16 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Quest Board</span>
+        <h1 id="page-title" class="headline-lg">Engineering opportunities</h1>
+        <p class="muted">Quests are discovered from verified engineering state and approved targets. They complete on their own when evidence shows the work is done.</p>
+        <form class="filters" method="get" action="/quests">
+          <label>Show <select name="status">{{#statusOptions}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/statusOptions}}</select></label>
+          <label>Type <select name="category"><option value="">All types</option>{{#categoryOptions}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/categoryOptions}}</select></label>
+          <label>Guild <select name="guild"><option value="">All guilds</option>{{#guildOptions}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/guildOptions}}</select></label>
+          <button class="btn secondary" type="submit">Filter</button>
+        </form>
+        <p class="body-sm muted">{{count}} worth {{totalXp}} XP</p>
+      </section>
+      <section class="card">
+        {{#hasQuests}}{{{questList}}}{{/hasQuests}}
+        {{^hasQuests}}<p class="muted">No quests match these filters.</p>{{/hasQuests}}
+      </section>
