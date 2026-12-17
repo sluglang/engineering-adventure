@@ -1,0 +1,76 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val {map, reduce} = import("slug.std")
+val state = import("adventure.intelligence.state")
+val observation = import("adventure.intelligence.observation")
+val policyModule = import("adventure.policy.policy")
+
+/**
+ * Typed readers for the observation payloads the opportunity and completion
+ * engines judge, and the per-project context of derived states they share.
+ * The payload shapes are documented in adventure.simulator.world.
+ */
+export type Dep = {name: str, version: str, direct: bool}
+export type Finding = {id: str, severity: str, rule: str, status: str}
+export type Jvm = {build: num, target: num, runtime: num}
+
+export val dependenciesIn = fn(o:observation.Observation):list<Dep> { o.payload.dependencies as list<Dep> }
+
+export val findingsIn = fn(o:observation.Observation):list<Finding> { o.payload.findings as list<Finding> }
+
+export val fingerprintIn = fn(o:observation.Observation):str { o.payload.analysisFingerprint as str }
+
+export val jvmIn = fn(o:observation.Observation):Jvm {
+    val level = fn(t:str):num { string.toInt(t) ?? 0 }
+    {build: level(o.payload.build as str), target: level(o.payload.target as str), runtime: level(o.payload.runtime as str)}
+}
+
+export val lowestJvmIn = fn(o:observation.Observation):num {
+    val j = jvmIn(o)
+    [j.build, j.target, j.runtime] /> reduce(j.build, fn(low:num, n:num):num { if (n < low) { n } else { low } })
+}
+
+/**
+ * Trustworthy means known (current) and complete; anything else cannot create
+ * or settle a quest.
+ */
+export val usable = fn(s:state.State):bool { s.status == "known" && s.complete == true }
+
+export val unusableReason = fn(s:state.State):str {
+    if (s.status == "known") { "latest observation is incomplete" } else { "data is ${s.status}" }
+}
+
+export type Context = {
+    projectId: str, origin: str, now: num, policy: policyModule.Policy,
+    deps: state.State, jvm: state.State, findings: state.State
+}
+
+export val contextFor = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy):Context {
+    {
+        projectId: projectId, origin: origin, now: now, policy: policy,
+        deps: state.stateOf(db, projectId, "dependency_inventory", origin, now, freshness),
+        jvm: state.stateOf(db, projectId, "jvm_version", origin, now, freshness),
+        findings: state.stateOf(db, projectId, "static_analysis_finding", origin, now, freshness)
+    }
+}
+
+export val depsOf = fn(c:Context):list<Dep> {
+    match c.deps.observation {
+        nil => []
+        o => dependenciesIn(o)
+    }
+}
+
+export val findingsOf = fn(c:Context):list<Finding> {
+    match c.findings.observation {
+        nil => []
+        o => findingsIn(o)
+    }
+}
+
+export val lowestJvm = fn(c:Context):num {
+    match c.jvm.observation {
+        nil => 0
+        o => lowestJvmIn(o)
+    }
+}
