@@ -90,3 +90,23 @@ export val dataSurvivesRestart = fn() {
     test.assertEqual(db.migrate(second), [])
     test.assertEqual(sqlite.query(second, "SELECT value FROM app_meta WHERE key = 'season'"), [{value: "alpha"}])
 }
+
+@test
+export val claimModeRecordsAndEnforces = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    test.assertEqual(db.recordedMode(d), nil)
+    db.claimMode(d, "demo")
+    test.assertEqual(db.recordedMode(d), "demo")
+    db.claimMode(d, "demo")
+    test.assertThrows(fn() { db.claimMode(d, "live") }, "mode")
+    test.assertThrows(fn() { db.claimMode(d, "chaos") }, "mode")
+}
+
+@test
+export val configuredModeAndPathDefaults = fn() {
+    test.assertEqual(db.configuredMode(), "live")
+    test.assertEqual(db.configuredPath("live"), "adventure.db")
+    test.assertEqual(db.configuredPath("demo"), "adventure-demo.db")
+}

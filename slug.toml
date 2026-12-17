@@ -1,6 +1,9 @@
 # Configuration for this program. Override with --adventure.port=... or SLUG__...
 [adventure]
+# mode: "live" (real data) or "demo" (a simulated organization in its own database).
+mode = "live"
 db = "adventure.db"
+demo_db = "adventure-demo.db"
 host = "127.0.0.1"
 port = 8080
 

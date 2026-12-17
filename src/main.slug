@@ -8,16 +8,19 @@ val app = import("adventure.web.app")
 /**
  * Starts Engineering Adventure: opens and migrates the database, then serves
  * HTTP until interrupted (SIGINT) or terminated (SIGTERM), closing cleanly.
- * Configure with `--adventure.host`, `--adventure.port` and `--adventure.db`.
+ * Configure with `--adventure.mode` (live or demo), `--adventure.host`,
+ * `--adventure.port`, `--adventure.db` and `--adventure.demo_db`.
  */
 val main = fn() {
-    val path = db.configuredPath()
+    val mode = db.configuredMode()
+    val path = db.configuredPath(mode)
     val host = cfg("adventure.host", "127.0.0.1") as str
     val port = cfg("adventure.port", 8080) as num
     val database = db.open(path)
     defer { sqlite.close(database) }
     val applied = db.migrate(database)
-    println("Database $path at schema version ${db.schemaVersion(database)} (applied ${len(applied)} migration(s))")
+    db.claimMode(database, mode)
+    println("Mode $mode; database $path at schema version ${db.schemaVersion(database)} (applied ${len(applied)} migration(s))")
 
     val listener = tcp.listen(host, port)
     val stop = signal.notify(["int", "term"])

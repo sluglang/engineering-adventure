@@ -1,9 +1,10 @@
 val sqlite = import("slug.db.sqlite")
 val tx = import("slug.db.sqlite.transaction")
-val {each, map, filter, range} = import("slug.std")
+val {each, map, filter, range, contains} = import("slug.std")
 val migrations = import("adventure.persistence.migrations")
 
 type VersionRow = {version: num}
+type ValueRow = {value: str}
 
 /**
  * Opens (creating if needed) the database at `path` with foreign keys
@@ -18,10 +19,55 @@ export val open = fn(path:str):sqlite.Database {
 }
 
 /**
- * The database path from configuration (`adventure.db`).
+ * The run modes. `live` is real data; `demo` is a simulated organization in
+ * its own database. See docs/decisions/2026-12-16-demo-mode-uses-a-separate-database.md.
  */
-export val configuredPath = fn():str {
-    cfg("adventure.db", "adventure.db") as str
+export val modes:list<str> = ["live", "demo"]
+
+/**
+ * The run mode from configuration (`adventure.mode`, default `live`).
+ */
+export val configuredMode = fn():str {
+    val mode = cfg("adventure.mode", "live")
+    if (!contains(modes, mode)) { throw {type: "config", msg: "adventure.mode must be one of live, demo; got $mode"} }
+    mode
+}
+
+/**
+ * The database path for a mode: `adventure.db` for live, `adventure.demo_db`
+ * for demo, so a demonstration can never touch the live file.
+ */
+export val configuredPath = fn(mode:str):str {
+    if (mode == "demo") { cfg("adventure.demo_db", "adventure-demo.db") } else { cfg("adventure.db", "adventure.db") }
+}
+
+/**
+ * The mode recorded in the database, or nil for one that has none yet.
+ */
+export val recordedMode = fn(db:sqlite.Database):str|nil {
+    val rows = sqlite.query(db, "SELECT value FROM app_meta WHERE key = 'mode'") as list<ValueRow>
+    match rows {
+        [r, ..._] => r.value
+        _ => nil
+    }
+}
+
+/**
+ * Records the mode in a new database, and refuses to open one recorded as
+ * another mode, so demo data can never be written to a live database or the
+ * reverse. Call after `migrate`.
+ */
+export val claimMode = fn(db:sqlite.Database, mode:str):nil {
+    if (!contains(modes, mode)) { throw {type: "mode", msg: "unknown mode: $mode"} }
+    match recordedMode(db) {
+        nil => {
+            sqlite.exec(db, "INSERT INTO app_meta (key, value) VALUES ('mode', ?)", mode)
+            nil
+        }
+        recorded => if (recorded == mode) { nil } else {
+            throw {type: "mode", msg: "this database is a $recorded database, but the application is running in $mode mode"}
+        }
+    }
 }
 
 /**
