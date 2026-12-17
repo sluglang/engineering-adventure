@@ -1,0 +1,106 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g-under", "Underwriting", 100, "Risk-takers", "Measure twice")
+    p.createGuild(d, "g-claims", "Claims", 100)
+    p.createProject(d, "p-engine", "Decision Engine", "g-under", 200)
+    d
+}
+
+@test
+export val createsGuildsAndProjects = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual((p.findGuild(d, "g-under") as {name: str}).name, "Underwriting")
+    test.assertEqual(p.findGuild(d, "nope"), nil)
+    test.assertEqual((p.findProject(d, "p-engine") as {name: str}).name, "Decision Engine")
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-under")
+    test.assertEqual(len(p.listGuilds(d)), 2)
+}
+
+@test
+export val rejectsDuplicateGuildName = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { p.createGuild(d, "g-other", "Claims", 300) })
+}
+
+@test
+export val rejectsProjectForUnknownGuild = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { p.createProject(d, "p-x", "X", "g-missing", 300) }, "domain")
+    test.assertEqual(p.findProject(d, "p-x"), nil)
+}
+
+@test
+export val transferKeepsIdentityAndHistory = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    p.transferProject(d, "p-engine", "g-claims", 500)
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-claims")
+    test.assertEqual((p.findProject(d, "p-engine") as {createdAt: num}).createdAt, 200)
+    test.assertEqual(p.ownershipHistory(d, "p-engine"), [
+        {projectId: "p-engine", guildId: "g-under", from: 200, to: 500},
+        {projectId: "p-engine", guildId: "g-claims", from: 500, to: nil}
+    ])
+}
+
+@test
+export val ownerAtAttributesToTheGuildThatOwnedIt = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    p.transferProject(d, "p-engine", "g-claims", 500)
+    test.assertEqual(p.ownerAt(d, "p-engine", 199), nil)
+    test.assertEqual(p.ownerAt(d, "p-engine", 200), "g-under")
+    test.assertEqual(p.ownerAt(d, "p-engine", 499), "g-under")
+    test.assertEqual(p.ownerAt(d, "p-engine", 500), "g-claims")
+    test.assertEqual(p.ownerAt(d, "p-engine", 9999), "g-claims")
+}
+
+@test
+export val portfolioFollowsCurrentOwner = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual(len(p.projectsOf(d, "g-under")), 1)
+    p.transferProject(d, "p-engine", "g-claims", 500)
+    test.assertEqual(len(p.projectsOf(d, "g-under")), 0)
+    test.assertEqual(len(p.projectsOf(d, "g-claims")), 1)
+}
+
+@test
+export val transfersCanChainBackAndForth = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    p.transferProject(d, "p-engine", "g-claims", 500)
+    p.transferProject(d, "p-engine", "g-under", 600)
+    test.assertEqual(len(p.ownershipHistory(d, "p-engine")), 3)
+    test.assertEqual(p.ownerAt(d, "p-engine", 550), "g-claims")
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-under")
+}
+
+@test
+export val rejectsInvalidTransfers = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-under", 500) }, "domain")
+    test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-missing", 500) }, "domain")
+    test.assertThrows(fn() { p.transferProject(d, "p-missing", "g-claims", 500) }, "domain")
+    test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-claims", 100) }, "domain")
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-under")
+    test.assertEqual(len(p.ownershipHistory(d, "p-engine")), 1)
+}
+
+@test
+export val databaseRefusesTwoCurrentOwners = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() {
+        sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES ('p-engine', 'g-claims', 300)")
+    })
+}

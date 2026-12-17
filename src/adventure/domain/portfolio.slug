@@ -1,0 +1,119 @@
+val sqlite = import("slug.db.sqlite")
+val tx = import("slug.db.sqlite.transaction")
+val {map} = import("slug.std")
+
+/**
+ * Guilds, projects and historically traceable project ownership.
+ *
+ * Times are epoch milliseconds supplied by the caller, so the simulator can
+ * drive a deterministic clock. A project keeps its identity when it changes
+ * guild: ownership is a sequence of intervals [from_at, to_at), the open one
+ * (to_at = nil) being the current owner.
+ */
+export type Guild = {id: str, name: str, description: str|nil, motto: str|nil, createdAt: num}
+export type Project = {id: str, name: str, description: str|nil, createdAt: num}
+export type Ownership = {projectId: str, guildId: str, from: num, to: num|nil}
+
+val domainError = fn(msg:str):never { throw {type: "domain", msg: msg} }
+
+export val createGuild = fn(db:sqlite.Database, id:str, name:str, now:num, description:str|nil = nil, motto:str|nil = nil):Guild {
+    sqlite.exec(db, "INSERT INTO guild (id, name, description, motto, created_at) VALUES (?, ?, ?, ?, ?)", id, name, description, motto, now)
+    {id: id, name: name, description: description, motto: motto, createdAt: now}
+}
+
+export val findGuild = fn(db:sqlite.Database, id:str):Guild|nil {
+    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild WHERE id = ?", id) as list<{id: str, name: str, description: str|nil, motto: str|nil, created_at: num}>
+    match rows {
+        [r, ..._] => {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at}
+        _ => nil
+    }
+}
+
+export val listGuilds = fn(db:sqlite.Database):list<Guild> {
+    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild ORDER BY name") as list<{id: str, name: str, description: str|nil, motto: str|nil, created_at: num}>
+    rows /> map(fn(r:{id: str, name: str, description: str|nil, motto: str|nil, created_at: num}):Guild {
+        {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at}
+    })
+}
+
+/**
+ * Creates a project owned by `guildId` from `now`, atomically.
+ */
+export val createProject = fn(db:sqlite.Database, id:str, name:str, guildId:str, now:num, description:str|nil = nil):Project {
+    if (findGuild(db, guildId) == nil) { domainError("unknown guild: $guildId") }
+    tx.transaction(db, fn(d:sqlite.Database):Project {
+        sqlite.exec(d, "INSERT INTO project (id, name, description, created_at) VALUES (?, ?, ?, ?)", id, name, description, now)
+        sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES (?, ?, ?)", id, guildId, now)
+        {id: id, name: name, description: description, createdAt: now}
+    })
+}
+
+export val findProject = fn(db:sqlite.Database, id:str):Project|nil {
+    val rows = sqlite.query(db, "SELECT id, name, description, created_at FROM project WHERE id = ?", id) as list<{id: str, name: str, description: str|nil, created_at: num}>
+    match rows {
+        [r, ..._] => {id: r.id, name: r.name, description: r.description, createdAt: r.created_at}
+        _ => nil
+    }
+}
+
+/**
+ * The guild that owns the project now, or nil for an unknown project.
+ */
+export val currentOwner = fn(db:sqlite.Database, projectId:str):str|nil {
+    val rows = sqlite.query(db, "SELECT guild_id FROM project_ownership WHERE project_id = ? AND to_at IS NULL", projectId) as list<{guild_id: str}>
+    match rows {
+        [r, ..._] => r.guild_id
+        _ => nil
+    }
+}
+
+/**
+ * The guild that owned the project at `at`: from_at <= at < to_at. This is how
+ * an award is attributed to the guild that earned it, whoever owns it later.
+ */
+export val ownerAt = fn(db:sqlite.Database, projectId:str, at:num):str|nil {
+    val rows = sqlite.query(db, "SELECT guild_id FROM project_ownership WHERE project_id = ? AND from_at <= ? AND (to_at IS NULL OR ? < to_at)", projectId, at, at) as list<{guild_id: str}>
+    match rows {
+        [r, ..._] => r.guild_id
+        _ => nil
+    }
+}
+
+/**
+ * Ownership intervals, oldest first.
+ */
+export val ownershipHistory = fn(db:sqlite.Database, projectId:str):list<Ownership> {
+    val rows = sqlite.query(db, "SELECT project_id, guild_id, from_at, to_at FROM project_ownership WHERE project_id = ? ORDER BY from_at, id", projectId) as list<{project_id: str, guild_id: str, from_at: num, to_at: num|nil}>
+    rows /> map(fn(r:{project_id: str, guild_id: str, from_at: num, to_at: num|nil}):Ownership {
+        {projectId: r.project_id, guildId: r.guild_id, from: r.from_at, to: r.to_at}
+    })
+}
+
+/**
+ * Projects the guild owns now, by name.
+ */
+export val projectsOf = fn(db:sqlite.Database, guildId:str):list<Project> {
+    val rows = sqlite.query(db, "SELECT p.id, p.name, p.description, p.created_at FROM project p JOIN project_ownership o ON o.project_id = p.id WHERE o.guild_id = ? AND o.to_at IS NULL ORDER BY p.name", guildId) as list<{id: str, name: str, description: str|nil, created_at: num}>
+    rows /> map(fn(r:{id: str, name: str, description: str|nil, created_at: num}):Project {
+        {id: r.id, name: r.name, description: r.description, createdAt: r.created_at}
+    })
+}
+
+/**
+ * Moves a project to another guild at `now`: closes the open interval and
+ * opens a new one, atomically. The project row, and so its identity and
+ * everything keyed to it, is untouched. Transfers cannot predate the current
+ * ownership and cannot target the current owner.
+ */
+export val transferProject = fn(db:sqlite.Database, projectId:str, toGuildId:str, now:num):Ownership {
+    val owner = currentOwner(db, projectId)
+    if (owner == nil) { domainError("unknown project: $projectId") }
+    if (findGuild(db, toGuildId) == nil) { domainError("unknown guild: $toGuildId") }
+    if (owner == toGuildId) { domainError("project $projectId is already owned by $toGuildId") }
+    tx.transaction(db, fn(d:sqlite.Database):Ownership {
+        val closed = sqlite.exec(d, "UPDATE project_ownership SET to_at = ? WHERE project_id = ? AND to_at IS NULL AND from_at <= ?", now, projectId, now)
+        if (closed != 1) { domainError("transfer time $now predates the current ownership of $projectId") }
+        sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES (?, ?, ?)", projectId, toGuildId, now)
+        {projectId: projectId, guildId: toGuildId, from: now, to: nil}
+    })
+}

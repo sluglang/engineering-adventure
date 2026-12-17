@@ -1,0 +1,92 @@
+val test = import("slug.test")
+val {range, each} = import("slug.std")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val migrations = import("adventure.persistence.migrations")
+
+val twoStep:list<migrations.Migration> = [
+    {version: 1, name: "one", statements: ["CREATE TABLE a (x INTEGER)"]},
+    {version: 2, name: "two", statements: ["CREATE TABLE b (y INTEGER)"]}
+]
+
+@test
+export val migrateFreshDatabase = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    test.assertEqual(db.schemaVersion(d), 0)
+    val versions = range(1, len(migrations.all) + 1)
+    test.assertEqual(db.migrate(d), versions)
+    test.assertEqual(db.schemaVersion(d), len(migrations.all))
+}
+
+@test
+export val migrateIsIdempotent = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d, twoStep)
+    test.assertEqual(db.migrate(d, twoStep), [])
+    test.assertEqual(db.appliedVersions(d), [1, 2])
+}
+
+@test
+export val migrateAppliesOnlyPending = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d, [twoStep[0]])
+    test.assertEqual(db.migrate(d, twoStep), [2])
+}
+
+@test
+export val failedMigrationRollsBack = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    val broken:list<migrations.Migration> = [
+        {version: 1, name: "broken", statements: ["CREATE TABLE ok (x INTEGER)", "THIS IS NOT SQL"]}
+    ]
+    test.assertThrows(fn() { db.migrate(d, broken) })
+    test.assertEqual(db.schemaVersion(d), 0)
+    test.assertEqual(sqlite.query(d, "SELECT name FROM sqlite_master WHERE name = 'ok'"), [])
+}
+
+@test
+export val rejectsBadSequence = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { db.migrate(d, [twoStep[1]]) }, "migration")
+}
+
+@test
+export val rejectsNewerDatabase = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d, twoStep)
+    test.assertThrows(fn() { db.migrate(d, [twoStep[0]]) }, "migration")
+}
+
+@test
+export val foreignKeysEnforced = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    sqlite.exec(d, "CREATE TABLE p (id INTEGER PRIMARY KEY)")
+    sqlite.exec(d, "CREATE TABLE c (pid INTEGER REFERENCES p(id))")
+    test.assertThrows(fn() { sqlite.exec(d, "INSERT INTO c VALUES (99)") })
+}
+
+val restartFile = "test-restart.db"
+
+@test
+export val dataSurvivesRestart = fn() {
+    val first = db.open(restartFile)
+    // Start from an empty file: drop whatever an earlier run left behind.
+    sqlite.exec(first, "PRAGMA foreign_keys = OFF")
+    val leftovers = sqlite.query(first, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") as list<{name: str}>
+    each(leftovers, fn(t:{name: str}) { sqlite.exec(first, "DROP TABLE ${t.name}") })
+    db.migrate(first)
+    sqlite.exec(first, "INSERT INTO app_meta (key, value) VALUES (?, ?)", "season", "alpha")
+    sqlite.close(first)
+
+    val second = db.open(restartFile)
+    defer { sqlite.close(second) }
+    test.assertEqual(db.migrate(second), [])
+    test.assertEqual(sqlite.query(second, "SELECT value FROM app_meta WHERE key = 'season'"), [{value: "alpha"}])
+}

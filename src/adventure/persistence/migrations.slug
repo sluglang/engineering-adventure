@@ -1,0 +1,26 @@
+/**
+ * Ordered schema migrations. Versions start at 1 and rise by exactly 1.
+ * Never edit a migration that has shipped: append a new one.
+ */
+export type Migration = {version: num, name: str, statements: list<str>}
+
+export val all:list<Migration> = [
+    {
+        version: 1,
+        name: "baseline",
+        statements: [
+            "CREATE TABLE app_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+        ]
+    },
+    {
+        version: 2,
+        name: "guilds-projects-ownership",
+        statements: [
+            "CREATE TABLE guild (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, description TEXT, motto TEXT, created_at INTEGER NOT NULL)",
+            "CREATE TABLE project (id TEXT PRIMARY KEY, name TEXT NOT NULL, description TEXT, created_at INTEGER NOT NULL)",
+            "CREATE TABLE project_ownership (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES project(id), guild_id TEXT NOT NULL REFERENCES guild(id), from_at INTEGER NOT NULL, to_at INTEGER, CHECK (to_at IS NULL OR to_at >= from_at))",
+            "CREATE UNIQUE INDEX project_one_current_owner ON project_ownership (project_id) WHERE to_at IS NULL",
+            "CREATE INDEX project_ownership_guild ON project_ownership (guild_id, from_at)"
+        ]
+    }
+]
