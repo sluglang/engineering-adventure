@@ -1,0 +1,55 @@
+      <section class="flyer-banner" aria-labelledby="page-title">
+        <span class="eyebrow">Open for business</span>
+        <h1 id="page-title" class="flyer-title">The Trading Post</h1>
+        <p>Weekly specials, monthly deals and one-day-only bargains on honest engineering work. Prices are in XP. No refunds, no rushing, no skipping the tests.</p>
+        {{#hasGuilds}}<form class="filters" method="get" action="/trading-post/guilds">
+          <label>Your guild's flyer <select name="guild">{{#guildOptions}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/guildOptions}}</select></label>
+          <button class="btn primary" type="submit">Show my flyer</button>
+        </form>{{/hasGuilds}}
+      </section>
+
+      {{#hasSections}}
+      {{#sections}}
+      <section aria-labelledby="sec-{{key}}">
+        <h2 id="sec-{{key}}" class="headline-md">{{heading}}</h2>
+        <div class="flyers">
+          {{#deals}}
+          <article class="flyer">
+            <svg class="flyer-art" aria-hidden="true"><use href="/static/art.svg#a-{{art}}"/></svg>
+            <span class="flyer-stamp">{{reward}}</span>
+            <h3 class="flyer-name">{{name}}</h3>
+            <p class="flyer-blurb">{{blurb}}</p>
+            <p class="body-sm"><strong>{{countdown}}</strong> · {{window}}</p>
+            <p class="body-sm muted">{{eligibility}}</p>
+            {{#hasExamples}}
+            <ul class="compare">
+              {{#examples}}<li><a href="/quests/{{href}}">{{title}}</a><span class="regular">{{base}} XP</span><span class="special">{{total}} XP</span></li>{{/examples}}
+            </ul>
+            <p class="body-sm muted">{{openCount}} open quests qualify, up to {{extraXp}} extra XP.</p>
+            {{/hasExamples}}
+            {{^hasExamples}}<p class="body-sm muted">No open quests qualify right now.</p>{{/hasExamples}}
+          </article>
+          {{/deals}}
+        </div>
+      </section>
+      {{/sections}}
+      {{/hasSections}}
+      {{^hasSections}}<section class="card empty"><p class="muted">No promotions are running. Check back soon: the Game Master is rumoured to be haggling.</p></section>{{/hasSections}}
+
+      {{#hasUpcoming}}
+      <section aria-labelledby="sec-soon">
+        <h2 id="sec-soon" class="headline-md">Coming soon</h2>
+        <div class="flyers">
+          {{#upcoming}}
+          <article class="flyer upcoming">
+            <svg class="flyer-art" aria-hidden="true"><use href="/static/art.svg#a-{{art}}"/></svg>
+            <span class="flyer-stamp">{{reward}}</span>
+            <h3 class="flyer-name">{{name}}</h3>
+            <p class="flyer-blurb">{{blurb}}</p>
+            <p class="body-sm"><strong>{{countdown}}</strong> · {{window}}</p>
+            <p class="body-sm muted">{{eligibility}}</p>
+          </article>
+          {{/upcoming}}
+        </div>
+      </section>
+      {{/hasUpcoming}}

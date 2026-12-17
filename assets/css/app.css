@@ -282,3 +282,38 @@ progress.level-bar { width: 100%; height: 6px; border: 0; border-radius: var(--r
 progress.level-bar::-webkit-progress-bar { background: var(--surface-highest); }
 progress.level-bar::-webkit-progress-value { background: var(--primary); border-radius: var(--r-full); }
 progress.level-bar::-moz-progress-bar { background: var(--primary); border-radius: var(--r-full); }
+
+/* Trading Post: a vintage promotional flyer inside the adventure */
+.deal { color: var(--accent-text); }
+.deal a { color: inherit; font-weight: 700; }
+.flyer-banner {
+  position: relative; padding: var(--xxl); border-radius: var(--r-xl);
+  background: #e9d9ae; color: #2b2112; border: 3px double #7a5c1e;
+  background-image: repeating-linear-gradient(135deg, rgb(122 92 30 / 0.06) 0 8px, transparent 8px 16px);
+}
+.flyer-banner p { max-width: 62ch; }
+.flyer-banner .eyebrow { color: #7a5c1e; }
+.flyer-banner .filters label { color: #5a4313; }
+.flyer-banner .filters select { background: #f6ebc9; color: #2b2112; border-color: #7a5c1e; }
+.flyer-title { font: 700 clamp(36px, 7vw, 64px)/1 var(--font-display); letter-spacing: -0.5px; text-transform: uppercase; margin: var(--sm) 0 var(--md); }
+.flyers { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: var(--xl); margin-top: var(--lg); }
+.flyer {
+  position: relative; display: flex; flex-direction: column; gap: var(--sm); padding: var(--xl);
+  background: #f1e3b8; color: #2b2112; border: 2px dashed #7a5c1e; border-radius: var(--r-lg);
+}
+.flyer.upcoming { opacity: 0.85; }
+.flyer a { color: #6b2d0a; }
+.flyer .muted { color: #5a4313; }
+.flyer-art { width: 56px; height: 56px; color: #6b2d0a; }
+.flyer-stamp {
+  position: absolute; top: var(--lg); right: var(--lg); transform: rotate(6deg);
+  padding: var(--xs) var(--md); border: 3px solid #a3321a; color: #a3321a; border-radius: var(--r);
+  font: 700 22px/28px var(--font-display); text-transform: uppercase;
+}
+.flyer-name { font: 700 26px/30px var(--font-display); text-transform: uppercase; }
+.flyer-blurb { font-style: italic; }
+ul.compare { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--xs); }
+ul.compare li { display: flex; gap: var(--md); align-items: baseline; border-bottom: 1px dotted #7a5c1e; padding: var(--xs) 0; }
+ul.compare li a { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+ul.compare .regular { text-decoration: line-through; color: #5a4313; font-family: var(--font-mono); }
+ul.compare .special { color: #a3321a; font: 700 15px/22px var(--font-mono); }

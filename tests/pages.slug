@@ -205,3 +205,91 @@ export val demoPagesDrawAtTheSimulatedClock = fn() {
     test.assertTrue(has(body, "Season I"))
     test.assertTrue(has(body, "29 days"))
 }
+
+val promo = import("adventure.game.promotion")
+
+val flyer = fn(id:str, start:num, end:num):promo.Draft {
+    {
+        id: id, name: "JVM Extravaganza", blurb: "Double XP on LTS migrations", cadence: "weekly", startsAt: start, endsAt: end,
+        multiplierPercent: 200, fixedBonus: nil, theme: nil, art: "ship", graceHours: 0,
+        categories: [], rules: [], subjects: [], projects: [], guilds: []
+    }
+}
+
+@test
+export val theTradingPostShowsRunningAndUpcomingPromotions = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    promo.create(d, flyer("run", now - day, now + 3 * day) + {subjects: ["org.springframework*"], name: "Spring Cleaning"}, now - day)
+    promo.create(d, flyer("soon", now + 2 * day, now + 5 * day) + {name: "Clearance Sale", cadence: "special"}, now - day)
+    val r = get(app.handler(d), "/trading-post")
+    test.assertEqual(status(r), 200)
+    val body = text(r)
+    test.assertTrue(has(body, "The Trading Post"))
+    test.assertTrue(has(body, "Spring Cleaning"))
+    test.assertTrue(has(body, "2x XP"))
+    test.assertTrue(has(body, "ends in 2 days"))
+    test.assertTrue(has(body, "Coming soon"))
+    test.assertTrue(has(body, "Clearance Sale"))
+    test.assertTrue(has(body, "starts in 1 day"))
+    test.assertTrue(has(body, "org.springframework*"))
+}
+
+@test
+export val theTradingPostHasAnHonestEmptyState = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    test.assertTrue(has(text(get(app.handler(d), "/trading-post")), "No promotions are running"))
+}
+
+@test
+export val openQuestsShowTheirBonusAndClaimableXp = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    promo.create(d, flyer("all", now - day, now + 3 * day) + {categories: ["static_analysis_finding"]}, now - day)
+    val h = app.handler(d)
+    val board = text(get(h, "/quests"))
+    test.assertTrue(has(board, "20 + 20 bonus"))
+    test.assertTrue(has(board, "40 XP"))
+    test.assertTrue(has(text(get(h, "/")), "+20 XP bonus"))
+    test.assertTrue(has(text(get(h, "/guilds/g1")), "+20 XP bonus"))
+    // The quest that pays nothing (ground already earned) gets no bonus either.
+    test.assertFalse(has(board, ">0 + "))
+}
+
+@test
+export val aGuildFlyerListsOnlyItsQualifyingQuests = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    promo.create(d, flyer("fx", now - day, now + 3 * day) + {categories: ["static_analysis_finding"], name: "Bug Bounty"}, now - day)
+    val h = app.handler(d)
+    val mine = text(get(h, "/trading-post/guilds/g1"))
+    test.assertTrue(has(mine, "Deals for Underwriting"))
+    test.assertTrue(has(mine, "1 open quest qualify"))
+    test.assertTrue(has(mine, "20 extra XP"))
+    test.assertTrue(has(text(get(h, "/trading-post/guilds/g2")), "Nothing the guild is working on is on special"))
+    test.assertEqual(status(get(h, "/trading-post/guilds/nope")), 404)
+    val redirect = get(h, "/trading-post/guilds", {}, {guild: "g1"}) as {status: num, headers: map<str, str>}
+    test.assertEqual(redirect.status, 303)
+    test.assertEqual(redirect.headers["location"], "/trading-post/guilds/g1")
+}
+
+@test
+export val aCompletedQuestShowsThePromotionItPaid = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    seasons.create(d, "s1", "Season I", now - 10 * day, now + 20 * day)
+    promo.create(d, flyer("j", now - 9 * day, now + day) + {rules: ["dependency.minor"], name: "Minor Madness"}, now - 9 * day)
+    val t = now - 5 * day
+    observe(d, "dependency_inventory", t, inventory("3.1.12"))
+    cycle(d, t + 1000)
+    observe(d, "dependency_inventory", t + hour, inventory("3.2.12"))
+    cycle(d, t + hour + 1000)
+    val body = text(get(app.handler(d), "/quests/p1:dependency:$spring"))
+    test.assertTrue(has(body, "30 XP"))
+    test.assertTrue(has(body, "15 base + 15 bonus"))
+    test.assertTrue(has(text(get(app.handler(d), "/activity")), "+30 XP"))
+}

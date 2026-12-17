@@ -23,6 +23,7 @@
         <section class="card" aria-labelledby="reward-title">
           <h2 id="reward-title" class="headline-sm">Reward</h2>
           <p class="num-lg">{{xp}} XP</p>
+          {{#hasBonus}}<p class="deal">{{base}} base + {{bonus}} bonus from <a href="/trading-post">{{bonusName}}</a></p>{{/hasBonus}}
           <p class="body-sm muted">Rule {{rule}} (scoring version {{ruleVersion}}). Awarded once, when the evidence confirms completion; no partial XP.</p>
           {{#generationNote}}<p class="body-sm muted">{{generationNote}}</p>{{/generationNote}}
           {{#hasGenerations}}<h2 class="headline-sm">History of this quest</h2><ul class="plain">{{#generations}}<li><a href="/quests/{{href}}">Generation {{generation}}</a><span class="body-sm muted">{{statusLabel}}</span></li>{{/generations}}</ul>{{/hasGenerations}}

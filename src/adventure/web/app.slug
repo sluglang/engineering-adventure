@@ -5,6 +5,7 @@ val {map} = import("slug.std")
 val assets = import("adventure.web.assets")
 val view = import("adventure.web.view")
 val pages = import("adventure.web.pages")
+val format = import("adventure.web.format")
 val clock = import("adventure.simulator.clock")
 val state = import("adventure.intelligence.state")
 val policyModule = import("adventure.policy.policy")
@@ -27,7 +28,6 @@ val html = fn(status:num, body:str):http.Answer {
 }
 
 val comingSoon:list<{key: str, path: str, title: str, message: str}> = [
-    {key: "trading-post", path: "/trading-post", title: "Trading Post", message: "The Trading Post is not open for business yet."},
     {key: "expeditions", path: "/expeditions", title: "Expeditions", message: "No expeditions have been launched."},
     {key: "hall-of-fame", path: "/hall-of-fame", title: "Hall of Fame", message: "The Hall of Fame awaits its first champion."},
     {key: "me", path: "/me", title: "Trophy Cabinet", message: "Your honours will be displayed here."},
@@ -91,6 +91,12 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handle
         ["GET", "/projects/*id", fn(request:http.Request):http.Response { found(pages.project(context(), (request.params.id ?? "")), dataMode) }],
         ["GET", "/quests", fn(request:http.Request):http.Response { html(200, pages.quests(context(), request.query)) }],
         ["GET", "/quests/*id", fn(request:http.Request):http.Response { found(pages.quest(context(), (request.params.id ?? "")), dataMode) }],
+        ["GET", "/trading-post", fn(request:http.Request):http.Response { html(200, pages.tradingPost(context())) }],
+        ["GET", "/trading-post/guilds", fn(request:http.Request):http.Response {
+            val chosen = request.query["guild"] ?? ""
+            {status: 303, headers: securityHeaders + {"location": "/trading-post/guilds/${format.segment(chosen)}"}, body: ""}
+        }],
+        ["GET", "/trading-post/guilds/*id", fn(request:http.Request):http.Response { found(pages.guildFlyer(context(), (request.params.id ?? "")), dataMode) }],
         ["GET", "/static/*rest", staticFile]
     ] + comingSoonRoutes + [
         ["GET", "/*rest", notFound(dataMode)]

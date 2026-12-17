@@ -11,7 +11,7 @@
       <section aria-label="The realm at a glance" class="stats">
         <div class="card stat"><span class="eyebrow muted">Season</span><span class="headline-sm accent">{{seasonName}}</span><span class="body-sm muted">{{seasonNote}}</span></div>
         <div class="card stat"><span class="eyebrow muted">XP earned</span><span class="num-lg">{{earnedXp}} XP</span><span class="body-sm muted">across {{projectsLine}}</span></div>
-        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span>{{#bonusXp}}<span class="body-sm deal"><a href="/trading-post">+{{bonusXp}} XP bonus</a> from promotions</span>{{/bonusXp}}</div>
         <div class="card stat"><span class="eyebrow muted">Observations</span><span class="num-lg">{{observations}}</span><span class="body-sm muted">collected from the estate</span></div>
       </section>
 
@@ -32,6 +32,13 @@
           {{^hasStandings}}<p class="muted">No guilds yet.</p>{{/hasStandings}}
         </section>
       </div>
+
+      {{#hasDeals}}
+      <section class="card" aria-labelledby="deals-title">
+        <h2 id="deals-title" class="headline-sm">Now at the Trading Post</h2>
+        <ul class="plain">{{#deals}}<li><a href="/trading-post">{{name}}</a><span class="pill good">{{reward}}</span><span class="body-sm muted">ends in {{endsIn}}</span></li>{{/deals}}</ul>
+      </section>
+      {{/hasDeals}}
 
       <section class="card" aria-labelledby="done-title">
         <h2 id="done-title" class="headline-sm">What have we accomplished recently?</h2>

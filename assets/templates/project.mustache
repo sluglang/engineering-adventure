@@ -8,7 +8,7 @@
         <div class="card stat"><span class="eyebrow muted">Level {{levelNumber}}</span><span class="headline-sm accent">{{levelTitle}}</span><progress class="level-bar" max="100" value="{{levelPercent}}">{{levelPercent}}%</progress><span class="body-sm muted">{{nextNote}}</span></div>
         <div class="card stat"><span class="eyebrow muted">Lifetime XP</span><span class="num-lg">{{lifetimeXp}} XP</span><span class="body-sm muted">a permanent record; it does not measure current health</span></div>
         <div class="card stat"><span class="eyebrow muted">{{seasonName}} XP</span><span class="num-lg">{{seasonXp}} XP</span></div>
-        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span>{{#bonusXp}}<span class="body-sm deal"><a href="/trading-post">+{{bonusXp}} XP bonus</a> from promotions</span>{{/bonusXp}}</div>
       </section>
       <div class="grid-2">
         <section class="card" aria-labelledby="quests-title">

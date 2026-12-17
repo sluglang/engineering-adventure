@@ -8,9 +8,10 @@
       <section class="stats" aria-label="Guild standing">
         <div class="card stat"><span class="eyebrow muted">{{seasonName}} XP</span><span class="num-lg">{{seasonXp}} XP</span><span class="body-sm muted">{{rankNote}}</span></div>
         <div class="card stat"><span class="eyebrow muted">Lifetime XP</span><span class="num-lg">{{lifetimeXp}} XP</span></div>
-        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span>{{#bonusXp}}<span class="body-sm deal"><a href="/trading-post">+{{bonusXp}} XP bonus</a> from promotions</span>{{/bonusXp}}</div>
         <div class="card stat"><span class="eyebrow muted">Projects</span><span class="num-lg">{{projectCount}}</span></div>
       </section>
+      {{#hasFlyer}}<p><a class="btn secondary" href="/trading-post/guilds/{{flyerHref}}">See this guild's flyer</a></p>{{/hasFlyer}}
       <div class="grid-2">
         <section class="card" aria-labelledby="quests-title">
           <h2 id="quests-title" class="headline-sm">Available quests</h2>

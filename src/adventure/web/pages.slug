@@ -15,6 +15,7 @@ val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val activity = import("adventure.game.activity")
 val level = import("adventure.game.level")
+val promotion = import("adventure.game.promotion")
 
 /**
  * The pages: each reads what it needs, turns it into display values and renders
@@ -48,18 +49,48 @@ val questTitle = fn(q:engine.Opportunity):str {
     else { "Resolve ${q.size} finding ${q.subject}" }
 }
 
-val questItem = fn(l:board.Listing):any {
+val targetOf = fn(l:board.Listing):promotion.Target {
+    {
+        category: l.quest.category, rule: l.quest.rule, subject: l.quest.subject,
+        projectId: l.quest.projectId, guildId: l.guildId, baseXp: l.quest.baseXp
+    }
+}
+
+/**
+ * The promotion an open quest would earn if completed now, or nil. Quests that
+ * are not open earn nothing further.
+ */
+val offerFor = fn(ctx:Ctx, promotions:list<promotion.Promotion>, l:board.Listing):promotion.Offer|nil {
+    if (contains(openStatuses, l.quest.status)) { promotion.best(promotions, targetOf(l), ctx.now) } else { nil }
+}
+
+val bonusOf = fn(offer:promotion.Offer|nil):num { match offer { nil => 0; o => o.bonus } }
+
+/**
+ * Bonus XP across a set of quests: what promotions add to Potential XP now.
+ */
+val bonusTotal = fn(ctx:Ctx, listings:list<board.Listing>):num {
+    val promotions = promotion.all(ctx.db)
+    listings /> reduce(0, fn(a:num, l:board.Listing):num { a + bonusOf(offerFor(ctx, promotions, l)) })
+}
+
+val questItem = fn(ctx:Ctx, promotions:list<promotion.Promotion>, l:board.Listing):any {
     val q = l.quest
+    val offer = offerFor(ctx, promotions, l)
+    val bonus = bonusOf(offer)
+    val bonusName:str = match offer { nil => ""; o => o.promotion.name }
     {
         href: format.segment(q.id), title: questTitle(q), projectName: l.projectName,
         projectHref: format.segment(q.projectId), guildName: l.guildName,
         guildHref: format.segment(l.guildId ?? ""), categoryLabel: format.categoryLabel(q.category),
-        statusLabel: format.statusLabel(q.status), pillClass: pillFor(q.status), xp: q.baseXp, reason: q.reason
+        statusLabel: format.statusLabel(q.status), pillClass: pillFor(q.status), xp: q.baseXp + bonus, reason: q.reason,
+        hasBonus: bonus > 0, base: q.baseXp, bonus: bonus, bonusName: bonusName
     }
 }
 
-val questList = fn(listings:list<board.Listing>):str {
-    view.fragment("quest-list", {quests: listings /> map(questItem)})
+val questList = fn(ctx:Ctx, listings:list<board.Listing>):str {
+    val promotions = promotion.all(ctx.db)
+    view.fragment("quest-list", {quests: listings /> map(fn(l:board.Listing):any { questItem(ctx, promotions, l) })})
 }
 
 // Activity
@@ -125,6 +156,7 @@ export val home = fn(ctx:Ctx):str {
     val potential = engine.potentialTotal(ctx.db)
     val featured = board.list(ctx.db, openStatuses)
     val recent = activity.recent(ctx.db, 6)
+    val running = promotion.activeAt(promotion.all(ctx.db), ctx.now)
     val ranked = standings(ctx)
     val projectTotal = ranked /> reduce(0, fn(a:num, r:Standing):num { a + r.projects })
     val s = currentSeason(ctx)
@@ -134,7 +166,8 @@ export val home = fn(ctx:Ctx):str {
         observations: (sqlite.query(ctx.db, "SELECT count(*) AS n FROM observation") as list<{n: num}>)[0].n,
         potentialXp: potential.potentialXp, quests: potential.quests, earnedXp: ledger.organisationXp(ctx.db),
         seasonName: seasonName(ctx), seasonNote: seasonNote, projectsLine: "${format.count(projectTotal, "project")} in ${format.count(len(ranked), "guild")}", questsLine: format.count(potential.quests, "quest"),
-        hasFeatured: len(featured) > 0, featured: questList(take(featured, 5)),
+        bonusXp: bonusTotal(ctx, featured), hasDeals: len(running) > 0, deals: running /> map(fn(p:promotion.Promotion):any { {name: p.name, reward: promotion.rewardLabel(p), endsIn: format.span(promotion.closesAt(p) - ctx.now)} }),
+        hasFeatured: len(featured) > 0, featured: questList(ctx, take(featured, 5)),
         hasStandings: len(ranked) > 0,
         standings: ranked /> map(fn(r:Standing):any { {name: r.guild.name, href: format.segment(r.guild.id), seasonXp: r.seasonXp} }),
         hasRecent: len(recent) > 0, recent: feed(ctx, recent)
@@ -177,8 +210,8 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
         name: g.name, motto: g.motto, description: g.description, seasonName: seasonName(ctx),
         seasonXp: mineXp, lifetimeXp: mineLife,
         rankNote: "ranked ${rank + 1} of ${len(ranked)} this season",
-        potentialXp: minePotential, questsLine: format.count(mineQuests, "quest"), projectCount: len(owned),
-        hasQuests: len(quests) > 0, questList: questList(take(quests, 10)),
+        potentialXp: minePotential, questsLine: format.count(mineQuests, "quest"), bonusXp: bonusTotal(ctx, quests), hasFlyer: true, flyerHref: format.segment(g.id), projectCount: len(owned),
+        hasQuests: len(quests) > 0, questList: questList(ctx, take(quests, 10)),
         hasProjects: len(owned) > 0,
         projects: owned /> map(fn(p:portfolio.Project):any {
             {name: p.name, href: format.segment(p.id), lifetimeXp: ledger.lifetimeXp(ctx.db, p.id), levelTitle: level.standingFor(ctx.policy.levels, ledger.lifetimeXp(ctx.db, p.id)).level.title}
@@ -277,8 +310,8 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
         name: p.name, description: p.description, guildName: ownerName, guildHref: ownerHref,
         lifetimeXp: lifetime, levelNumber: standing.level.number, levelTitle: standing.level.title, levelPercent: standing.percent, nextNote: nextNote, seasonName: seasonName(ctx),
         seasonXp: seasonXp,
-        potentialXp: potential.potentialXp, questsLine: format.count(potential.quests, "quest"),
-        hasQuests: len(quests) > 0, questList: questList(quests),
+        potentialXp: potential.potentialXp, questsLine: format.count(potential.quests, "quest"), bonusXp: bonusTotal(ctx, quests),
+        hasQuests: len(quests) > 0, questList: questList(ctx, quests),
         states: states /> filter(fn(x:state.State):bool { x.status != "unknown" || contains(kindsAlwaysShown, x.kind) }) /> map(fn(x) { stateRow(ctx, x) }),
         jvmLine: jvmLine, findingLine: findingLine,
         hasDeps: len(deps) > 0,
@@ -325,7 +358,7 @@ export val quests = fn(ctx:Ctx, query:map<str, str>):str {
         statusOptions: options(statusChoices, if (status == "") { "open" } else { status }),
         categoryOptions: options(categoryChoices, category), guildOptions: guildOptions(ctx, guildFilter),
         count: format.count(len(found), "quest"), totalXp: found /> reduce(0, fn(a:num, l:board.Listing):num { a + l.quest.baseXp }),
-        hasQuests: len(found) > 0, questList: questList(take(found, 200))
+        hasQuests: len(found) > 0, questList: questList(ctx, take(found, 200))
     })
 }
 
@@ -365,15 +398,97 @@ export val quest = fn(ctx:Ctx, id:str):str|nil {
         }
     })
     val all = board.generations(ctx.db, q.key)
+    val offer = offerFor(ctx, promotion.all(ctx.db), l)
+    val paid = ledger.entries(ctx.db, q.projectId) /> filter(fn(e:ledger.Entry):bool { e.opportunityId == q.id && e.entry == "award" })
+    val paidBonus:num = match paid { [e, ..._] => e.promoXp; _ => 0 }
+    val bonus = if (q.status == "completed") { paidBonus } else { bonusOf(offer) }
+    val bonusName:str = match offer { nil => "a promotion"; o => o.promotion.name }
     view.page("quests", questTitle(q), ctx.dataMode, "quest", {
         title: questTitle(q), categoryLabel: format.categoryLabel(q.category), projectName: l.projectName,
         projectHref: format.segment(q.projectId), guildName: l.guildName, guildHref: format.segment(l.guildId ?? ""),
-        statusLabel: format.statusLabel(q.status), pillClass: pillFor(q.status), xp: q.baseXp, reason: q.reason,
+        statusLabel: format.statusLabel(q.status), pillClass: pillFor(q.status), xp: q.baseXp + bonus, reason: q.reason,
+        hasBonus: bonus > 0, base: q.baseXp, bonus: bonus, bonusName: bonusName,
         why: whyText(q), current: q.current, target: q.target, discovered: format.date(q.discoveredAt),
         conditions: shown, rule: q.rule, ruleVersion: q.ruleVersion,
         hasGenerations: len(all) > 1,
         generations: all /> map(fn(g:board.Listing):any {
             {href: format.segment(g.quest.id), generation: g.quest.generation, statusLabel: format.statusLabel(g.quest.status)}
         })
+    })
+}
+
+// Trading Post
+
+val describe = fn(p:promotion.Promotion):str {
+    val parts:list<str> = [
+        if (len(p.categories) > 0) { "types: ${string.join(p.categories /> map(fn(c) { format.categoryLabel(c) }), ", ")}" } else { "" },
+        if (len(p.rules) > 0) { "rewards: ${string.join(p.rules, ", ")}" } else { "" },
+        if (len(p.subjects) > 0) { "technologies: ${string.join(p.subjects, ", ")}" } else { "" },
+        if (len(p.projects) > 0) { "projects: ${string.join(p.projects, ", ")}" } else { "" },
+        if (len(p.guilds) > 0) { "guilds: ${string.join(p.guilds, ", ")}" } else { "" }
+    ] /> filter(fn(t:str):bool { len(t) > 0 })
+    if (len(parts) == 0) { "Applies to any improvement." } else { "Applies to ${string.join(parts, "; ")}." }
+}
+
+val windowText = fn(p:promotion.Promotion):str { "${format.date(p.startsAt)} to ${format.date(p.endsAt)}" }
+
+val flyerBase = fn(ctx:Ctx, p:promotion.Promotion, countdown:str):any {
+    {
+        name: p.name, blurb: p.blurb, reward: promotion.rewardLabel(p), art: p.art ?? "coin",
+        countdown: countdown, window: windowText(p), eligibility: describe(p)
+    }
+}
+
+val cadenceHeadings:list<{key: str, heading: str}> = [
+    {key: "weekly", heading: "This week's specials"},
+    {key: "monthly", heading: "Monthly deals"},
+    {key: "special", heading: "Special offers"}
+]
+
+export val tradingPost = fn(ctx:Ctx):str {
+    val promotions = promotion.all(ctx.db)
+    val running = promotion.activeAt(promotions, ctx.now)
+    val soon = promotion.upcomingAt(promotions, ctx.now)
+    val open = board.list(ctx.db, openStatuses)
+    val sections = cadenceHeadings /> map(fn(h:{key: str, heading: str}):any {
+        val mine = running /> filter(fn(p:promotion.Promotion):bool { p.cadence == h.key })
+        {
+            key: h.key, heading: h.heading, has: len(mine) > 0,
+            deals: mine /> map(fn(p:promotion.Promotion):any {
+                val matching = open /> filter(fn(l:board.Listing):bool { promotion.bonusOn(p, l.quest.baseXp) > 0 && promotion.accepts(p, targetOf(l)) })
+                val extra = matching /> reduce(0, fn(a:num, l:board.Listing):num { a + promotion.bonusOn(p, l.quest.baseXp) })
+                {
+                    name: p.name, blurb: p.blurb, reward: promotion.rewardLabel(p), art: p.art ?? "coin",
+                    countdown: "ends in ${format.span(promotion.closesAt(p) - ctx.now)}", window: windowText(p), eligibility: describe(p),
+                    hasExamples: len(matching) > 0, openCount: len(matching), extraXp: extra,
+                    examples: take(matching, 3) /> map(fn(l:board.Listing):any {
+                        {href: format.segment(l.quest.id), title: questTitle(l.quest), base: l.quest.baseXp, total: l.quest.baseXp + promotion.bonusOn(p, l.quest.baseXp)}
+                    })
+                }
+            })
+        }
+    }) /> filter(fn(sec:any):bool { (sec as {has: bool}).has })
+    view.page("trading-post", "Trading Post", ctx.dataMode, "trading-post", {
+        hasGuilds: len(portfolio.listGuilds(ctx.db)) > 0,
+        guildOptions: guildOptions(ctx, ""),
+        hasSections: len(sections) > 0, sections: sections,
+        hasUpcoming: len(soon) > 0,
+        upcoming: soon /> map(fn(p:promotion.Promotion):any { flyerBase(ctx, p, "starts in ${format.span(p.startsAt - ctx.now)}") })
+    })
+}
+
+export val guildFlyer = fn(ctx:Ctx, id:str):str|nil {
+    val found = portfolio.findGuild(ctx.db, id)
+    if (found == nil) { return nil }
+    val g = found as portfolio.Guild
+    val promotions = promotion.all(ctx.db)
+    val running = promotion.activeAt(promotions, ctx.now)
+    val special = board.list(ctx.db, openStatuses, g.id) /> filter(fn(l:board.Listing):bool { bonusOf(offerFor(ctx, promotions, l)) > 0 })
+    val extra = bonusTotal(ctx, special)
+    val summary:str = if (len(special) == 0) { "Nothing the guild is working on is on special today." } else { "${format.count(len(special), "open quest")} qualify, worth ${extra} extra XP." }
+    view.page("trading-post", "Flyer for ${g.name}", ctx.dataMode, "guild-flyer", {
+        name: g.name, summary: summary, hasDeals: len(running) > 0,
+        deals: running /> map(fn(p:promotion.Promotion):any { {name: p.name, reward: promotion.rewardLabel(p), countdown: "ends in ${format.span(promotion.closesAt(p) - ctx.now)}"} }),
+        hasQuests: len(special) > 0, questList: questList(ctx, special)
     })
 }

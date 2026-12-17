@@ -1,0 +1,17 @@
+      <nav class="crumbs body-sm" aria-label="Breadcrumb"><a href="/trading-post">Trading Post</a> / {{name}}</nav>
+      <section class="flyer-banner" aria-labelledby="page-title">
+        <span class="eyebrow">Personal flyer</span>
+        <h1 id="page-title" class="flyer-title">Deals for {{name}}</h1>
+        <p>{{summary}}</p>
+      </section>
+      {{#hasDeals}}
+      <section class="card" aria-labelledby="deals-title">
+        <h2 id="deals-title" class="headline-sm">Running now</h2>
+        <ul class="plain">{{#deals}}<li><strong>{{name}}</strong><span class="pill good">{{reward}}</span><span class="body-sm muted">{{countdown}}</span></li>{{/deals}}</ul>
+      </section>
+      {{/hasDeals}}
+      <section class="card" aria-labelledby="quests-title">
+        <h2 id="quests-title" class="headline-sm">Your quests on special</h2>
+        {{#hasQuests}}{{{questList}}}{{/hasQuests}}
+        {{^hasQuests}}<p class="muted">None of this guild's open quests qualify for a promotion right now.</p>{{/hasQuests}}
+      </section>

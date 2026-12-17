@@ -59,9 +59,9 @@ export val plannedAreasRenderInsideTheShell = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val h = app.handler(d)
-    val r = get(h, "/trading-post") as {status: num}
+    val r = get(h, "/expeditions") as {status: num}
     test.assertEqual(r.status, 200)
-    test.assertTrue(has(text(r), "Trading Post"))
+    test.assertTrue(has(text(r), "Expeditions"))
     test.assertTrue(has(text(r), "Coming soon"))
 }
 

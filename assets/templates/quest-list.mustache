@@ -6,7 +6,7 @@
       <p class="body-sm muted"><a href="/projects/{{projectHref}}">{{projectName}}</a>{{#guildName}} · <a href="/guilds/{{guildHref}}">{{guildName}}</a>{{/guildName}} · {{categoryLabel}}</p>
       {{#reason}}<p class="body-sm muted">{{reason}}</p>{{/reason}}
     </div>
-    <div class="quest-meta"><span class="pill {{pillClass}}">{{statusLabel}}</span><span class="num-lg">{{xp}} XP</span></div>
+    <div class="quest-meta"><span class="pill {{pillClass}}">{{statusLabel}}</span><span class="num-lg">{{xp}} XP</span>{{#hasBonus}}<span class="deal body-sm">{{base}} + {{bonus}} bonus · {{bonusName}}</span>{{/hasBonus}}</div>
   </li>
 {{/quests}}
 </ul>

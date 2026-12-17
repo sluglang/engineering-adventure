@@ -55,6 +55,8 @@ failures before changing the environment.
     tick), `ensureSeason`; the simulated clock is stored in `app_meta`.
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
+  - `src/adventure/game/promotion.slug`: promotions (data), eligibility, single
+    best offer, half-up bonus; `completion.slug` records promo XP on the ledger.
   - `src/adventure/game/level.slug`: project level from lifetime XP and the
     `[levels]` ladder in the policy file (display only).
   - `src/adventure/game/activity.slug`: activity feed (guild at event time).
@@ -65,7 +67,7 @@ failures before changing the environment.
     (dates, relative times, labels, URL-safe ids), `app.slug` (routes,
     security headers; demo pages use the stored simulated clock and `simulated`
     origin, live pages real time and `real`).
-  - `assets/`: `css/app.css` (hand-written design tokens and components),
+  - `assets/`: `art.svg` (Trading Post illustrations), `css/app.css` (hand-written design tokens and components),
     `js/app.js` (theme and mobile menu), `icons.svg` (sprite),
     `fonts/*.woff2` (Gelasio, Lato, Red Hat Mono latin subsets, SIL OFL 1.1,
     from Fontsource; licences beside them),

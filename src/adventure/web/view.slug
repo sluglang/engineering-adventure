@@ -36,7 +36,9 @@ val parsed:map<str, mustache.Template> = {
     "project": mustache.parse(assets.templates["project"] ?? ""),
     "quests": mustache.parse(assets.templates["quests"] ?? ""),
     "quest": mustache.parse(assets.templates["quest"] ?? ""),
-    "quest-list": mustache.parse(assets.templates["quest-list"] ?? "")
+    "quest-list": mustache.parse(assets.templates["quest-list"] ?? ""),
+    "trading-post": mustache.parse(assets.templates["trading-post"] ?? ""),
+    "guild-flyer": mustache.parse(assets.templates["guild-flyer"] ?? "")
 }
 
 val withCurrent = fn(items:list<NavItem>, key:str):list<{href: str, label: str, icon: str, current: bool}> {

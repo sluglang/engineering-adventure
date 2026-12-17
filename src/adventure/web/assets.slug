@@ -16,7 +16,9 @@ export val templates:map<str, str> = {
     "project": str.fromBytes(asset("templates/project.mustache")),
     "quests": str.fromBytes(asset("templates/quests.mustache")),
     "quest": str.fromBytes(asset("templates/quest.mustache")),
-    "quest-list": str.fromBytes(asset("templates/quest-list.mustache"))
+    "quest-list": str.fromBytes(asset("templates/quest-list.mustache")),
+    "trading-post": str.fromBytes(asset("templates/trading-post.mustache")),
+    "guild-flyer": str.fromBytes(asset("templates/guild-flyer.mustache"))
 }
 
 /**
@@ -26,6 +28,7 @@ export val static:map<str, bytes> = {
     "app.css": asset("css/app.css"),
     "app.js": asset("js/app.js"),
     "icons.svg": asset("icons.svg"),
+    "art.svg": asset("art.svg"),
     "fonts/gelasio-600.woff2": asset("fonts/gelasio-600.woff2"),
     "fonts/gelasio-700.woff2": asset("fonts/gelasio-700.woff2"),
     "fonts/lato-400.woff2": asset("fonts/lato-400.woff2"),
