@@ -28,6 +28,9 @@ failures before changing the environment.
     (append only; never edit a shipped one).
   - `src/adventure/domain/portfolio.slug`: guilds, projects and ownership
     history (intervals; `ownerAt` attributes by time).
+  - `src/adventure/intelligence/observation.slug`: normalized observations;
+    content-hash ids make ingestion idempotent; `real` and `simulated`
+    origins are kept apart.
   Planned components follow brief section 18.1: collectors, engineering
   intelligence, opportunity engine, game engine, presentation, simulator.
 - Run command: `/Users/evan/bin/slug/bin/slug src/main.slug`

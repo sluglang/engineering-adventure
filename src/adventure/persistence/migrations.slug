@@ -22,5 +22,13 @@ export val all:list<Migration> = [
             "CREATE UNIQUE INDEX project_one_current_owner ON project_ownership (project_id) WHERE to_at IS NULL",
             "CREATE INDEX project_ownership_guild ON project_ownership (guild_id, from_at)"
         ]
+    },
+    {
+        version: 3,
+        name: "observations",
+        statements: [
+            "CREATE TABLE observation (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), collector TEXT NOT NULL, kind TEXT NOT NULL, origin TEXT NOT NULL CHECK (origin IN ('real', 'simulated')), observed_at INTEGER NOT NULL, collected_at INTEGER NOT NULL, revision TEXT, complete INTEGER NOT NULL CHECK (complete IN (0, 1)), payload TEXT NOT NULL, CHECK (observed_at <= collected_at))",
+            "CREATE INDEX observation_lookup ON observation (project_id, kind, origin, observed_at)"
+        ]
     }
 ]

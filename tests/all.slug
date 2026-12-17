@@ -1,5 +1,5 @@
 val runner = import("slug.test.runner")
 
 val main = fn():num {
-    runner.run(["greeting", "persistence", "portfolio"], fn(name:str):list { describe(name) })
+    runner.run(["greeting", "persistence", "portfolio", "observation"], fn(name:str):list { describe(name) })
 }

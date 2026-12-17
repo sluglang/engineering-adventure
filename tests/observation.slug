@@ -1,0 +1,114 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val obs = import("adventure.intelligence.observation")
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    d
+}
+
+val sample:obs.NewObservation = {
+    projectId: "p1", collector: "sim-github", kind: "jvm_version", origin: "simulated",
+    observedAt: 1000, collectedAt: 1005, revision: "abc123", complete: true,
+    payload: {build: "17", target: "11"}
+}
+
+@test
+export val ingestStoresAndReadsBack = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val r = obs.ingest(d, sample)
+    test.assertTrue(r.inserted)
+    val o = obs.find(d, r.id) as obs.Observation
+    test.assertEqual(o.payload, {build: "17", target: "11"})
+    test.assertEqual(o.revision, "abc123")
+    test.assertTrue(o.complete)
+    test.assertEqual(o.collectedAt, 1005)
+}
+
+@test
+export val ingestIsIdempotent = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val first = obs.ingest(d, sample)
+    val again = obs.ingest(d, sample)
+    test.assertEqual(again.id, first.id)
+    test.assertFalse(again.inserted)
+    test.assertEqual(len(obs.history(d, "p1", "jvm_version", "simulated")), 1)
+}
+
+@test
+export val retryAtLaterCollectionTimeIsStillTheSameObservation = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val first = obs.ingest(d, sample)
+    val retry = obs.ingest(d, sample + {collectedAt: 9999})
+    test.assertEqual(retry.id, first.id)
+    test.assertFalse(retry.inserted)
+    test.assertEqual((obs.find(d, first.id) as obs.Observation).collectedAt, 1005)
+}
+
+@test
+export val identityIgnoresPayloadKeyOrder = fn() {
+    test.assertEqual(
+        obs.identity(sample + {payload: {build: "17", target: "11"}}),
+        obs.identity(sample + {payload: {target: "11", build: "17"}}))
+}
+
+@test
+export val differentContentGivesDifferentIdentity = fn() {
+    val base = obs.identity(sample)
+    test.assertNotEqual(obs.identity(sample + {payload: {build: "21", target: "11"}}), base)
+    test.assertNotEqual(obs.identity(sample + {observedAt: 1001}), base)
+    test.assertNotEqual(obs.identity(sample + {revision: "def456"}), base)
+    test.assertNotEqual(obs.identity(sample + {collector: "other"}), base)
+    test.assertNotEqual(obs.identity(sample + {complete: false}), base)
+    test.assertNotEqual(obs.identity(sample + {origin: "real"}), base)
+}
+
+@test
+export val simulatedAndRealAreIsolated = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, sample)
+    obs.ingest(d, sample + {origin: "real", payload: {build: "21", target: "21"}})
+    test.assertEqual(len(obs.history(d, "p1", "jvm_version", "simulated")), 1)
+    test.assertEqual((obs.latest(d, "p1", "jvm_version", "real") as obs.Observation).payload.build, "21")
+    test.assertEqual((obs.latest(d, "p1", "jvm_version", "simulated") as obs.Observation).payload.build, "17")
+}
+
+@test
+export val latestIsNewestObserved = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, sample + {observedAt: 2000, collectedAt: 2001, payload: {build: "21", target: "17"}})
+    obs.ingest(d, sample)
+    test.assertEqual((obs.latest(d, "p1", "jvm_version", "simulated") as obs.Observation).observedAt, 2000)
+    test.assertEqual(len(obs.history(d, "p1", "jvm_version", "simulated")), 2)
+    test.assertEqual(obs.latest(d, "p1", "quality_gate", "simulated"), nil)
+}
+
+@test
+export val rejectsInvalidObservations = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { obs.ingest(d, sample + {kind: "weather"}) }, "observation")
+    test.assertThrows(fn() { obs.ingest(d, sample + {origin: "imagined"}) }, "observation")
+    test.assertThrows(fn() { obs.ingest(d, sample + {collector: ""}) }, "observation")
+    test.assertThrows(fn() { obs.ingest(d, sample + {projectId: "nope"}) }, "observation")
+    test.assertThrows(fn() { obs.ingest(d, sample + {observedAt: 2000, collectedAt: 1000}) }, "observation")
+    test.assertEqual(len(obs.history(d, "p1", "jvm_version", "simulated")), 0)
+}
+
+@test
+export val incompleteObservationIsRecordedAsIncomplete = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val r = obs.ingest(d, sample + {complete: false})
+    test.assertFalse((obs.find(d, r.id) as obs.Observation).complete)
+}

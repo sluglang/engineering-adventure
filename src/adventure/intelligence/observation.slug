@@ -1,0 +1,128 @@
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val hash = import("slug.crypto.hash")
+val {map, contains} = import("slug.std")
+
+/**
+ * Normalized engineering observations: facts about a project reported by a
+ * collector at a point in time, with provenance. Collectors produce these;
+ * they know nothing of XP. Observations are immutable and independently
+ * identifiable, so ingesting one twice (a retry, a restart, a replay) stores
+ * it once.
+ *
+ * The id is the SHA-256 of the observation's canonical content: project,
+ * collector, kind, origin, observation time, revision, completeness and
+ * payload. `collectedAt` is deliberately left out, because a retry collects
+ * the same fact at a later time.
+ */
+export val kinds:list<str> = [
+    "dependency_inventory", "dependency_release", "vulnerability",
+    "static_analysis_finding", "quality_gate", "jvm_version",
+    "compilation_target", "runtime_version", "framework_version",
+    "build_tool_version", "container_image", "build_result",
+    "deployment_event", "source_revision", "pull_request"
+]
+
+/**
+ * `simulated` observations come from the simulator and are kept apart from
+ * `real` ones: every query names the origin it wants.
+ */
+export val origins:list<str> = ["real", "simulated"]
+
+export type NewObservation = {
+    projectId: str, collector: str, kind: str, origin: str,
+    observedAt: num, collectedAt: num, revision: str|nil,
+    complete: bool, payload: map<str, json.Json>
+}
+
+export type Observation = {
+    id: str, projectId: str, collector: str, kind: str, origin: str,
+    observedAt: num, collectedAt: num, revision: str|nil,
+    complete: bool, payload: map<str, json.Json>
+}
+
+export type Ingested = {id: str, inserted: bool}
+
+val invalid = fn(msg:str):never { throw {type: "observation", msg: msg} }
+
+/**
+ * The content-derived id of an observation. `json.stringify` writes maps with
+ * keys in ascending order, so equal content always gives the same text.
+ */
+export val identity = fn(o:NewObservation):str {
+    val canonical = json.stringify({
+        projectId: o.projectId, collector: o.collector, kind: o.kind,
+        origin: o.origin, observedAt: o.observedAt, revision: o.revision,
+        complete: o.complete, payload: o.payload
+    })
+    hash.hex(hash.sha256Of(canonical))
+}
+
+val validate = fn(db:sqlite.Database, o:NewObservation):nil {
+    if (!contains(kinds, o.kind)) { invalid("unknown observation kind: ${o.kind}") }
+    if (!contains(origins, o.origin)) { invalid("unknown origin: ${o.origin}") }
+    if (len(o.collector) == 0) { invalid("collector must not be empty") }
+    if (o.observedAt > o.collectedAt) { invalid("observation cannot be observed after it was collected") }
+    val known = sqlite.query(db, "SELECT 1 AS present FROM project WHERE id = ?", o.projectId) as list<{present: num}>
+    if (len(known) == 0) { invalid("unknown project: ${o.projectId}") }
+    nil
+}
+
+/**
+ * Stores the observation unless one with the same content is already
+ * stored. Safe to call any number of times; `inserted` says whether this
+ * call stored it. The first stored `collectedAt` wins.
+ */
+export val ingest = fn(db:sqlite.Database, o:NewObservation):Ingested {
+    validate(db, o)
+    val id = identity(o)
+    val added = sqlite.exec(db,
+        "INSERT OR IGNORE INTO observation (id, project_id, collector, kind, origin, observed_at, collected_at, revision, complete, payload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        id, o.projectId, o.collector, o.kind, o.origin, o.observedAt, o.collectedAt, o.revision,
+        if (o.complete) { 1 } else { 0 }, json.stringify(o.payload))
+    {id: id, inserted: added == 1}
+}
+
+type Row = {
+    id: str, project_id: str, collector: str, kind: str, origin: str,
+    observed_at: num, collected_at: num, revision: str|nil,
+    complete: num, payload: str
+}
+
+val columns = "id, project_id, collector, kind, origin, observed_at, collected_at, revision, complete, payload"
+
+val toObservation = fn(r:Row):Observation {
+    {
+        id: r.id, projectId: r.project_id, collector: r.collector, kind: r.kind,
+        origin: r.origin, observedAt: r.observed_at, collectedAt: r.collected_at,
+        revision: r.revision, complete: r.complete == 1,
+        payload: json.parse(r.payload) as map<str, json.Json>
+    }
+}
+
+export val find = fn(db:sqlite.Database, id:str):Observation|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM observation WHERE id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toObservation(r)
+        _ => nil
+    }
+}
+
+/**
+ * Observations of one kind for a project and origin, newest first.
+ */
+export val history = fn(db:sqlite.Database, projectId:str, kind:str, origin:str):list<Observation> {
+    val rows = sqlite.query(db, "SELECT $columns FROM observation WHERE project_id = ? AND kind = ? AND origin = ? ORDER BY observed_at DESC, id", projectId, kind, origin) as list<Row>
+    rows /> map(toObservation)
+}
+
+/**
+ * The most recently observed observation of a kind, or nil if none.
+ */
+export val latest = fn(db:sqlite.Database, projectId:str, kind:str, origin:str):Observation|nil {
+    val all = history(db, projectId, kind, origin)
+    match all {
+        [o, ..._] => o
+        _ => nil
+    }
+}
