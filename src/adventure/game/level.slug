@@ -1,0 +1,30 @@
+val {filter} = import("slug.std")
+val policyModule = import("adventure.policy.policy")
+
+/**
+ * Project levels: a permanent mark of lifetime XP earned. A level is derived
+ * from a project's lifetime XP and the configured ladder, so changing the
+ * ladder re-labels projects without rewriting history, and it never feeds
+ * back into scoring, quests or engineering health (brief §9.6, §13). See
+ * docs/decisions/2026-12-16-project-levels.md.
+ */
+export type Standing = {
+    level: policyModule.Level, nextLevel: policyModule.Level|nil,
+    xpIntoLevel: num, xpToNext: num|nil, percent: num
+}
+
+/**
+ * The level reached with `lifetimeXp`: the highest whose threshold is met.
+ */
+export val standingFor = fn(ladder:list<policyModule.Level>, lifetimeXp:num):Standing {
+    val reached = ladder /> filter(fn(l:policyModule.Level):bool { l.threshold <= lifetimeXp })
+    val level = reached[len(reached) - 1]
+    val next = if (level.number < len(ladder)) { ladder[level.number] } else { nil }
+    match next {
+        nil => {level: level, nextLevel: nil, xpIntoLevel: lifetimeXp - level.threshold, xpToNext: nil, percent: 100}
+        n => {
+            level: level, nextLevel: n, xpIntoLevel: lifetimeXp - level.threshold, xpToNext: n.threshold - lifetimeXp,
+            percent: (lifetimeXp - level.threshold) * 100 / (n.threshold - level.threshold)
+        }
+    }
+}

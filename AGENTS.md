@@ -55,6 +55,8 @@ failures before changing the environment.
     tick), `ensureSeason`; the simulated clock is stored in `app_meta`.
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
+  - `src/adventure/game/level.slug`: project level from lifetime XP and the
+    `[levels]` ladder in the policy file (display only).
   - `src/adventure/game/activity.slug`: activity feed (guild at event time).
   - `src/adventure/opportunity/board.slug`: quest read models (listings,
     conditions with evidence, generations).

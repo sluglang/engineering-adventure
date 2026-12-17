@@ -10,9 +10,9 @@
       <section class="card">
         {{#hasProjects}}
         <div class="table-wrap"><table>
-          <thead><tr><th>Project</th><th>Guild</th><th class="num">Lifetime XP</th><th class="num">Unclaimed</th><th class="num">Open quests</th><th>Data</th></tr></thead>
+          <thead><tr><th>Project</th><th>Guild</th><th>Level</th><th class="num">Lifetime XP</th><th class="num">Unclaimed</th><th class="num">Open quests</th><th>Data</th></tr></thead>
           <tbody>
-          {{#projects}}<tr><td><a href="/projects/{{href}}">{{name}}</a></td><td>{{#guildName}}<a href="/guilds/{{guildHref}}">{{guildName}}</a>{{/guildName}}</td><td class="num">{{lifetimeXp}}</td><td class="num">{{potentialXp}} XP</td><td class="num">{{quests}}</td><td><span class="pill {{dataClass}}">{{dataLabel}}</span></td></tr>{{/projects}}
+          {{#projects}}<tr><td><a href="/projects/{{href}}">{{name}}</a></td><td>{{#guildName}}<a href="/guilds/{{guildHref}}">{{guildName}}</a>{{/guildName}}</td><td>{{levelLabel}}</td><td class="num">{{lifetimeXp}}</td><td class="num">{{potentialXp}} XP</td><td class="num">{{quests}}</td><td><span class="pill {{dataClass}}">{{dataLabel}}</span></td></tr>{{/projects}}
           </tbody>
         </table></div>
         {{/hasProjects}}

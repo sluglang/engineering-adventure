@@ -278,3 +278,7 @@ th { font: 700 11px/16px var(--font-body); letter-spacing: 0.5px; text-transform
 th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .feed-item, .quest-item { flex-direction: column; } .quest-meta { align-items: flex-start; flex-direction: row; } }
 .pill + .num-lg { margin-left: var(--sm); vertical-align: middle; }
+progress.level-bar { width: 100%; height: 6px; border: 0; border-radius: var(--r-full); background: var(--surface-highest); overflow: hidden; appearance: none; -webkit-appearance: none; }
+progress.level-bar::-webkit-progress-bar { background: var(--surface-highest); }
+progress.level-bar::-webkit-progress-value { background: var(--primary); border-radius: var(--r-full); }
+progress.level-bar::-moz-progress-bar { background: var(--primary); border-radius: var(--r-full); }

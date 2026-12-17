@@ -17,6 +17,15 @@ version = 1
 "finding.critical" = 50
 "jvm.lts_migration" = 200
 
+# Project levels, from lifetime XP. A project is at the highest level whose
+# threshold it has reached. Levels record history only: they never change
+# scoring, quests or health. `thresholds` must start at 0 and increase;
+# `titles` has one name per threshold. Initial values, to be balanced once the
+# game is played.
+[levels]
+thresholds = [0, 50, 150, 350, 700, 1200, 2000, 3500]
+titles = ["Novice", "Apprentice", "Journeyman", "Adept", "Expert", "Master", "Grandmaster", "Legend"]
+
 # The approved Java LTS release (major version).
 [jvm]
 approved_lts = 21

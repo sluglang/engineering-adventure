@@ -14,6 +14,7 @@ val board = import("adventure.opportunity.board")
 val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val activity = import("adventure.game.activity")
+val level = import("adventure.game.level")
 
 /**
  * The pages: each reads what it needs, turns it into display values and renders
@@ -180,7 +181,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
         hasQuests: len(quests) > 0, questList: questList(take(quests, 10)),
         hasProjects: len(owned) > 0,
         projects: owned /> map(fn(p:portfolio.Project):any {
-            {name: p.name, href: format.segment(p.id), lifetimeXp: ledger.lifetimeXp(ctx.db, p.id)}
+            {name: p.name, href: format.segment(p.id), lifetimeXp: ledger.lifetimeXp(ctx.db, p.id), levelTitle: level.standingFor(ctx.policy.levels, ledger.lifetimeXp(ctx.db, p.id)).level.title}
         }),
         hasRecent: len(recent) > 0, recent: feed(ctx, recent)
     })
@@ -208,9 +209,12 @@ export val projects = fn(ctx:Ctx, query:map<str, str>):str {
     val rows = matching /> map(fn(r):any {
         val potential = engine.potentialForProject(ctx.db, r.id)
         val health = dataHealth(state.projectState(ctx.db, r.id, ctx.origin, ctx.now, ctx.freshness))
+        val lifetime = ledger.lifetimeXp(ctx.db, r.id)
+        val standing = level.standingFor(ctx.policy.levels, lifetime)
         {
+            levelLabel: "${standing.level.number} · ${standing.level.title}",
             name: r.name, href: format.segment(r.id), guildName: r.guild_name, guildHref: format.segment(r.guild_id ?? ""),
-            lifetimeXp: ledger.lifetimeXp(ctx.db, r.id), potentialXp: potential.potentialXp, quests: potential.quests,
+            lifetimeXp: lifetime, potentialXp: potential.potentialXp, quests: potential.quests,
             dataLabel: health.label, dataClass: health.pill
         }
     })
@@ -228,7 +232,7 @@ val stateRow = fn(ctx:Ctx, s:state.State):any {
     {kindLabel: words(s.kind), label: words(s.status), pillClass: pillFor(s.status), note: observed + partial + failed}
 }
 
-val standing = fn(ctx:Ctx, d:evidence.Dep):str {
+val depStanding = fn(ctx:Ctx, d:evidence.Dep):str {
     match ctx.policy.dependencyTargets[d.name] {
         nil => "No approved target"
         t => if (version.isBelow(d.version, t)) { "Below target" } else { "At or above target" }
@@ -245,6 +249,9 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
     val ownerName:str|nil = match owner { nil => nil; g => g.name }
     val ownerHref:str = match owner { nil => ""; g => format.segment(g.id) }
     val potential = engine.potentialForProject(ctx.db, p.id)
+    val lifetime = ledger.lifetimeXp(ctx.db, p.id)
+    val standing = level.standingFor(ctx.policy.levels, lifetime)
+    val nextNote:str = match standing.nextLevel { nil => "the highest level"; n => "${standing.xpToNext ?? 0} XP to level ${n.number}, ${n.title}" }
     val states = state.projectState(ctx.db, p.id, ctx.origin, ctx.now, ctx.freshness)
     val c = evidence.contextFor(ctx.db, p.id, ctx.origin, ctx.now, ctx.policy, ctx.freshness)
     val deps = match c.deps.observation { nil => []; o => evidence.dependenciesIn(o) }
@@ -268,7 +275,7 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
     val history = portfolio.ownershipHistory(ctx.db, p.id)
     view.page("projects", p.name, ctx.dataMode, "project", {
         name: p.name, description: p.description, guildName: ownerName, guildHref: ownerHref,
-        lifetimeXp: ledger.lifetimeXp(ctx.db, p.id), seasonName: seasonName(ctx),
+        lifetimeXp: lifetime, levelNumber: standing.level.number, levelTitle: standing.level.title, levelPercent: standing.percent, nextNote: nextNote, seasonName: seasonName(ctx),
         seasonXp: seasonXp,
         potentialXp: potential.potentialXp, questsLine: format.count(potential.quests, "quest"),
         hasQuests: len(quests) > 0, questList: questList(quests),
@@ -276,7 +283,7 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
         jvmLine: jvmLine, findingLine: findingLine,
         hasDeps: len(deps) > 0,
         deps: deps /> map(fn(d:evidence.Dep):any {
-            {name: d.name, version: d.version, target: ctx.policy.dependencyTargets[d.name] ?? "none", standing: standing(ctx, d)}
+            {name: d.name, version: d.version, target: ctx.policy.dependencyTargets[d.name] ?? "none", standing: depStanding(ctx, d)}
         }),
         hasRecent: len(recent) > 0, recent: feed(ctx, recent),
         owners: history /> map(fn(o:portfolio.Ownership):any {

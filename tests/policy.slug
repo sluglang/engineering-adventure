@@ -31,7 +31,7 @@ export val defaultsAreValid = fn() {
 }
 
 val textWith = fn(migrationXp:str):str {
-    "[scoring]\nversion = 1\n[scoring.rules]\n\"dependency.patch\" = 5\n\"dependency.minor\" = 15\n\"dependency.major\" = 50\n\"finding.minor\" = 5\n\"finding.major\" = 20\n\"finding.critical\" = 50\n\"jvm.lts_migration\" = $migrationXp\n[jvm]\napproved_lts = 17\n[dependencies.\"a:b\"]\ntarget = \"1.0.0\"\n"
+    "[scoring]\nversion = 1\n[scoring.rules]\n\"dependency.patch\" = 5\n\"dependency.minor\" = 15\n\"dependency.major\" = 50\n\"finding.minor\" = 5\n\"finding.major\" = 20\n\"finding.critical\" = 50\n\"jvm.lts_migration\" = $migrationXp\n[jvm]\napproved_lts = 17\n[levels]\nthresholds = [0, 10]\ntitles = [\"A\", \"B\"]\n[dependencies.\"a:b\"]\ntarget = \"1.0.0\"\n"
 }
 
 val minimal = textWith("200")
@@ -76,4 +76,22 @@ export val loadReadsAFileAndRejectsABadOne = fn() {
     fs.write(badOut, "[scoring]\n")
     fs.close(badOut)
     test.assertThrows(fn() { policy.load(badPath) }, "policy")
+}
+
+val withLevels = fn(levels:str):str {
+    "[scoring]\nversion = 1\n[scoring.rules]\n\"dependency.patch\" = 5\n\"dependency.minor\" = 15\n\"dependency.major\" = 50\n\"finding.minor\" = 5\n\"finding.major\" = 20\n\"finding.critical\" = 50\n\"jvm.lts_migration\" = 200\n[jvm]\napproved_lts = 17\n$levels\n[dependencies.\"a:b\"]\ntarget = \"1.0.0\"\n"
+}
+
+@test
+export val levelLaddersAreValidated = fn() {
+    val d = policy.defaults()
+    test.assertEqual(len(d.levels), 8)
+    test.assertEqual(d.levels[0], {number: 1, title: "Novice", threshold: 0})
+    test.assertEqual(policy.parse(minimal).levels[1].title, "B")
+    test.assertThrows(fn() { policy.parse(withLevels("")) }, "policy")
+    test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = [5, 10]\ntitles = [\"A\", \"B\"]")) }, "policy")
+    test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = [0, 10, 10]\ntitles = [\"A\", \"B\", \"C\"]")) }, "policy")
+    test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = [0, 10]\ntitles = [\"A\"]")) }, "policy")
+    test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = [0, 10]\ntitles = [\"A\", \"\"]")) }, "policy")
+    test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = []\ntitles = []")) }, "policy")
 }

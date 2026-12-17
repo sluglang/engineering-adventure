@@ -19,7 +19,7 @@
         </section>
         <section class="card" aria-labelledby="projects-title">
           <h2 id="projects-title" class="headline-sm">Owned projects</h2>
-          {{#hasProjects}}<ul class="plain">{{#projects}}<li><a href="/projects/{{href}}">{{name}}</a><span class="body-sm muted">{{lifetimeXp}} XP</span></li>{{/projects}}</ul>{{/hasProjects}}
+          {{#hasProjects}}<ul class="plain">{{#projects}}<li><a href="/projects/{{href}}">{{name}}</a><span class="body-sm muted">{{levelTitle}} · {{lifetimeXp}} XP</span></li>{{/projects}}</ul>{{/hasProjects}}
           {{^hasProjects}}<p class="muted">This guild owns no projects.</p>{{/hasProjects}}
         </section>
       </div>

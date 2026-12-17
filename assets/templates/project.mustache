@@ -5,7 +5,8 @@
         <p class="muted">{{#guildName}}Owned by <a href="/guilds/{{guildHref}}">{{guildName}}</a>.{{/guildName}}{{#description}} {{description}}{{/description}}</p>
       </section>
       <section class="stats" aria-label="Progression">
-        <div class="card stat"><span class="eyebrow muted">Lifetime XP</span><span class="num-lg">{{lifetimeXp}} XP</span></div>
+        <div class="card stat"><span class="eyebrow muted">Level {{levelNumber}}</span><span class="headline-sm accent">{{levelTitle}}</span><progress class="level-bar" max="100" value="{{levelPercent}}">{{levelPercent}}%</progress><span class="body-sm muted">{{nextNote}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Lifetime XP</span><span class="num-lg">{{lifetimeXp}} XP</span><span class="body-sm muted">a permanent record; it does not measure current health</span></div>
         <div class="card stat"><span class="eyebrow muted">{{seasonName}} XP</span><span class="num-lg">{{seasonXp}} XP</span></div>
         <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span></div>
       </section>

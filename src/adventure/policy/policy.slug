@@ -1,7 +1,7 @@
 val toml = import("slug.fmt.toml")
 val string = import("slug.string")
 val fs = import("slug.io.fs")
-val {contains, reduce} = import("slug.std")
+val {contains, reduce, map, range} = import("slug.std")
 val version = import("adventure.policy.version")
 
 /**
@@ -10,8 +10,11 @@ val version = import("adventure.policy.version")
  * and 2026-12-16-scoring-rules-and-reward-stacking.md). A malformed file fails
  * loudly with a `policy` error rather than being partly applied.
  */
+export type Level = {number: num, title: str, threshold: num}
+
 export type Policy = {
     scoringVersion: num,
+    levels: list<Level>,
     rules: map<str, num>,
     jvmApprovedLts: num,
     dependencyTargets: map<str, str>
@@ -41,6 +44,23 @@ val wholeNumber = fn(value:toml.Toml|nil, what:str, atLeast:num):num {
     }
 }
 
+val levelsOf = fn(doc:map<str, toml.Toml>):list<Level> {
+    val table = section(doc, "levels")
+    val thresholds = match table.thresholds { l:list => l as list<toml.Toml>; _ => bad("levels.thresholds must be a list of XP thresholds") }
+    val titles = match table.titles { l:list => l as list<toml.Toml>; _ => bad("levels.titles must be a list of names") }
+    if (len(thresholds) == 0) { bad("levels needs at least one level") }
+    if (len(thresholds) != len(titles)) { bad("levels.thresholds and levels.titles must have the same length") }
+    val levels = range(0, len(thresholds)) /> map(fn(i:num):Level {
+        val title = match titles[i] { t:str => if (len(t) > 0) { t } else { bad("level titles must not be empty") }; _ => bad("level titles must be text") }
+        {number: i + 1, title: title, threshold: wholeNumber(thresholds[i], "level threshold ${i + 1}", 0)}
+    })
+    if (levels[0].threshold != 0) { bad("the first level must start at 0 XP") }
+    levels /> reduce(-1, fn(previous:num, l:Level):num {
+        if (l.threshold > previous) { l.threshold } else { bad("level thresholds must increase") }
+    })
+    levels
+}
+
 /**
  * Parses and validates policy text.
  */
@@ -64,6 +84,7 @@ export val parse = fn(text:str):Policy {
         }
     })
     {
+        levels: levelsOf(doc),
         scoringVersion: wholeNumber(scoring.version, "scoring.version", 1),
         rules: rules,
         jvmApprovedLts: wholeNumber(jvm.approved_lts, "jvm.approved_lts", 8),

@@ -1,0 +1,32 @@
+val test = import("slug.test")
+val policyModule = import("adventure.policy.policy")
+val level = import("adventure.game.level")
+
+val ladder = policyModule.defaults().levels
+
+@testWith([0], 1, [49], 1, [50], 2, [149], 2, [150], 3, [699], 4, [700], 5, [3499], 7, [3500], 8, [999999], 8)
+export val levelFollowsTheHighestThresholdReached = fn(xp:num):num { level.standingFor(ladder, xp).level.number }
+
+@test
+export val progressToTheNextLevelIsReported = fn() {
+    val s = level.standingFor(ladder, 100)
+    test.assertEqual(s.level.title, "Apprentice")
+    test.assertEqual((s.nextLevel as policyModule.Level).title, "Journeyman")
+    test.assertEqual(s.xpToNext, 50)
+    test.assertEqual(s.percent, 50)
+}
+
+@test
+export val theTopLevelHasNoNext = fn() {
+    val s = level.standingFor(ladder, 5000)
+    test.assertEqual(s.nextLevel, nil)
+    test.assertEqual(s.xpToNext, nil)
+    test.assertEqual(s.percent, 100)
+}
+
+@test
+export val aCustomLadderRelabelsWithoutAnyOtherChange = fn() {
+    val tiny:list<policyModule.Level> = [{number: 1, title: "Low", threshold: 0}, {number: 2, title: "High", threshold: 10}]
+    test.assertEqual(level.standingFor(tiny, 10).level.title, "High")
+    test.assertEqual(level.standingFor(tiny, 9).level.title, "Low")
+}
