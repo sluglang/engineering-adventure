@@ -1,0 +1,41 @@
+      {{{header}}}
+      <section class="card" aria-labelledby="new-title">
+        <h2 id="new-title" class="headline-sm">New promotion</h2>
+        <form class="stack" method="post" action="/admin/promotions">
+          <input type="hidden" name="csrf" value="{{csrf}}">
+          {{#form}}
+          <label>Name <input type="text" name="name" value="{{name}}" required></label>
+          <label>Flyer copy <input type="text" name="blurb" value="{{blurb}}" required></label>
+          <label>Cadence <select name="cadence">{{#cadences}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/cadences}}</select></label>
+          <label>Illustration <select name="art">{{#arts}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/arts}}</select></label>
+          <label>Starts <input type="date" name="starts" value="{{starts}}" required></label>
+          <label>Ends (exclusive) <input type="date" name="ends" value="{{ends}}" required></label>
+          <label>Reward <select name="reward">{{#rewards}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/rewards}}</select></label>
+          <label>Amount (percent, 200 = double; or XP) <input type="number" name="amount" min="1" value="{{amount}}" required></label>
+          <label>Grace hours <input type="number" name="grace" min="0" value="{{grace}}"></label>
+          <label>Quest type <select name="category"><option value="">Any</option>{{#categories}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/categories}}</select></label>
+          <label>Scoring rules (comma separated) <input type="text" name="rules" value="{{rules}}" placeholder="jvm.lts_migration"></label>
+          <label>Technologies (comma separated, * for a prefix) <input type="text" name="subjects" value="{{subjects}}" placeholder="org.springframework*"></label>
+          <label>Project ids (comma separated) <input type="text" name="projects" value="{{projects}}"></label>
+          <label>Guild ids (comma separated) <input type="text" name="guilds" value="{{guilds}}"></label>
+          {{/form}}
+          <div class="actions">
+            <button class="btn secondary" type="submit" name="step" value="preview">Preview</button>
+            <button class="btn primary" type="submit" name="step" value="publish">Publish</button>
+          </div>
+        </form>
+        {{#preview}}
+        <h3 class="headline-sm">Preview (not published)</h3>
+        <p>{{summary}}</p>
+        {{#hasItems}}<div class="table-wrap"><table><thead><tr><th>Quest</th><th>Project</th><th class="num">Bonus</th><th class="num">Added</th></tr></thead><tbody>
+          {{#items}}<tr><td>{{title}}</td><td>{{project}}</td><td class="num">{{bonus}} XP</td><td class="num">{{extra}} XP</td></tr>{{/items}}
+        </tbody></table></div>{{/hasItems}}
+        {{/preview}}
+      </section>
+      <section class="card" aria-labelledby="list-title">
+        <h2 id="list-title" class="headline-sm">Promotions</h2>
+        {{#hasPromotions}}<div class="table-wrap"><table><thead><tr><th>Name</th><th>Reward</th><th>Window</th><th>Status</th><th></th></tr></thead><tbody>
+          {{#promotions}}<tr><td>{{name}}</td><td>{{reward}}</td><td>{{window}}</td><td>{{status}}</td><td>{{#cancellable}}<form method="post" action="/admin/promotions/cancel"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}"><button class="btn secondary" type="submit">Cancel</button></form>{{/cancellable}}</td></tr>{{/promotions}}
+        </tbody></table></div>{{/hasPromotions}}
+        {{^hasPromotions}}<p class="muted">No promotions yet.</p>{{/hasPromotions}}
+      </section>

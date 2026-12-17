@@ -103,3 +103,29 @@ export val segment = fn(text:str):str {
  * "1 project", "2 projects".
  */
 export val count = fn(n:num, noun:str):str { if (n == 1) { "$n $noun" } else { "$n ${noun}s" } }
+
+/**
+ * "YYYY-MM-DD" for epoch milliseconds (UTC).
+ */
+export val day = fn(ms:num):str { date(ms)[0:10] }
+
+/**
+ * Midnight UTC starting the day "YYYY-MM-DD", or nil when the text is not a
+ * real date from 1970 on.
+ */
+export val parseDay = fn(text:str):num|nil {
+    val parts = string.split(text, "-")
+    if (len(parts) != 3) { return nil }
+    val year = string.toInt(parts[0]) ?? 0
+    val month = string.toInt(parts[1]) ?? 0
+    val dayOfMonth = string.toInt(parts[2]) ?? 0
+    if (year < 1970 || year > 9999 || month < 1 || month > 12 || dayOfMonth < 1 || dayOfMonth > 31) { return nil }
+    val y = if (month <= 2) { year - 1 } else { year }
+    val era = div(y, 400)
+    val yoe = y - era * 400
+    val doy = div(153 * (if (month > 2) { month - 3 } else { month + 9 }) + 2, 5) + dayOfMonth - 1
+    val doe = yoe * 365 + div(yoe, 4) - div(yoe, 100) + doy
+    val ms = (era * 146097 + doe - 719468) * 86400000
+    // A day that does not exist (31 April) would roll into the next month.
+    if (date(ms)[0:10] == text) { ms } else { nil }
+}

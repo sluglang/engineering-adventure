@@ -1,0 +1,385 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val time = import("slug.time")
+val http = import("slug.net.http")
+val std = import("slug.std")
+val {map, filter, reduce, find, contains} = std
+val view = import("adventure.web.view")
+val format = import("adventure.web.format")
+val pages = import("adventure.web.pages")
+val access = import("adventure.admin.access")
+val audit = import("adventure.admin.audit")
+val ops = import("adventure.admin.operations")
+val portfolio = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val applicability = import("adventure.intelligence.applicability")
+val board = import("adventure.opportunity.board")
+val season = import("adventure.game.season")
+val promotion = import("adventure.game.promotion")
+
+/**
+ * The Game Master's Office: sign-in and the administration pages. Every change
+ * is a POST that carries the session's CSRF token, goes through
+ * `adventure.admin.operations` (which audits it) and redirects. Pages are never
+ * cached.
+ */
+val cookieName = "ea_office"
+
+val headers:map<str, str> = {
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+    "cache-control": "no-store",
+    "content-type": "text/html; charset=utf-8",
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+}
+
+val answer = fn(status:num, body:str):http.Answer { {status: status, headers: headers, body: body} }
+
+val redirect = fn(to:str, cookie:str|nil = nil):http.Answer {
+    val extra:map<str, str> = match cookie { nil => {}; c => {"set-cookie": c} }
+    {status: 303, headers: headers + {"location": to} + extra, body: ""}
+}
+
+val cookieFor = fn(settings:access.Settings, token:str, maxAge:num):str {
+    val secureFlag = if (settings.secureCookie) { "; Secure" } else { "" }
+    "$cookieName=$token; Path=/admin; Max-Age=$maxAge; HttpOnly; SameSite=Strict$secureFlag"
+}
+
+val tokenIn = fn(request:http.Request):str {
+    val header = request.headers["cookie"] ?? ""
+    val pairs = string.split(header, ";") /> map(fn(p:str):str { string.trim(p) })
+    val mine = pairs /> filter(fn(p:str):bool { len(p) > len(cookieName) && p[0:len(cookieName) + 1] == "$cookieName=" })
+    match mine {
+        [first, ..._] => first[len(cookieName) + 1:len(first)]
+        _ => ""
+    }
+}
+
+type Office = {db: sqlite.Database, settings: access.Settings, dataMode: str, context: fn<pages.Ctx>}
+
+type Visit = {session: access.Session, ctx: pages.Ctx, token: str}
+
+val visitOf = fn(office:Office, request:http.Request):Visit|nil {
+    val token = tokenIn(request)
+    if (token == "") { return nil }
+    val session = access.sessionFor(office.db, office.settings, token, time.nowMs())
+    if (session == nil) { return nil }
+    {session: session as access.Session, ctx: office.context(), token: token}
+}
+
+val notices:map<str, str> = {
+    "published": "Promotion published.", "cancelled": "Promotion cancelled.",
+    "season": "Season created.", "closed": "Season closed.",
+    "declared": "Declared not applicable.", "cleared": "Declaration cleared.",
+    "adjusted": "Correction recorded.", "dismissed": "Quest dismissed."
+}
+
+val sections:list<{key: str, href: str, label: str, note: str}> = [
+    {key: "home", href: "/admin", label: "Office", note: ""},
+    {key: "promotions", href: "/admin/promotions", label: "Promotions", note: "Publish and cancel Trading Post deals, with a preview"},
+    {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
+    {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
+    {key: "ledger", href: "/admin/ledger", label: "Ledger", note: "Correct awards"},
+    {key: "quests", href: "/admin/quests", label: "Unverifiable quests", note: "Set aside quests that cannot be verified"},
+    {key: "audit", href: "/admin/audit", label: "Audit log", note: "Everything that was changed"}
+]
+
+val header = fn(visit:Visit, key:str, title:str, notice:str, error:str):str {
+    view.fragment("admin-header", {
+        title: title, csrf: visit.session.csrf, actor: visit.session.actor, gameTime: format.date(visit.ctx.now),
+        notice: notices[notice], error: if (error == "") { nil } else { error },
+        sections: sections /> map(fn(s):any { {href: s.href, label: s.label, current: s.key == key} })
+    })
+}
+
+val render = fn(office:Office, visit:Visit, key:str, title:str, template:str, data:map<str, any>, notice:str, error:str):http.Answer {
+    val status = if (error == "") { 200 } else { 400 }
+    answer(status, view.page("admin", "$title · Game Master's Office", office.dataMode, template, data + {header: header(visit, key, title, notice, error), csrf: visit.session.csrf}))
+}
+
+// Pages
+
+val homePage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val links:list<any> = sections /> filter(fn(s):bool { s.key != "home" }) /> map(fn(s):any { {href: s.href, label: s.label, note: s.note} })
+    render(office, visit, "home", "The Office", "admin-home", {links: links}, notice, error)
+}
+
+val field = fn(form:map<str, str>, name:str):str { string.trim(form[name] ?? "") }
+
+val list = fn(text:str):list<str> {
+    string.split(text, ",") /> map(fn(s:str):str { string.trim(s) }) /> filter(fn(s:str):bool { s != "" })
+}
+
+val number = fn(form:map<str, str>, name:str):num {
+    val text = field(form, name)
+    val n = string.toInt(text)
+    if (n == nil) { throw {type: "admin", msg: "$name must be a whole number"} }
+    n as num
+}
+
+val dayField = fn(form:map<str, str>, name:str):num {
+    val ms = format.parseDay(field(form, name))
+    if (ms == nil) { throw {type: "admin", msg: "$name must be a date"} }
+    ms as num
+}
+
+val draftFrom = fn(form:map<str, str>):promotion.Draft {
+    val multiplier = field(form, "reward") != "fixed"
+    val amount = number(form, "amount")
+    val category = field(form, "category")
+    val art = field(form, "art")
+    {
+        id: "", name: field(form, "name"), blurb: field(form, "blurb"), cadence: field(form, "cadence"),
+        startsAt: dayField(form, "starts"), endsAt: dayField(form, "ends"),
+        multiplierPercent: if (multiplier) { amount } else { nil }, fixedBonus: if (multiplier) { nil } else { amount },
+        theme: nil, art: if (art == "") { nil } else { art },
+        graceHours: if (field(form, "grace") == "") { 0 } else { number(form, "grace") },
+        categories: if (category == "") { [] } else { [category] },
+        rules: list(field(form, "rules")), subjects: list(field(form, "subjects")),
+        projects: list(field(form, "projects")), guilds: list(field(form, "guilds"))
+    }
+}
+
+val choices = fn(values:list<str>, chosen:str):list<any> {
+    values /> map(fn(v:str):any { {value: v, label: v, selected: v == chosen} })
+}
+
+val formValues = fn(ctx:pages.Ctx, form:map<str, str>):any {
+    val keep = fn(name:str, fallback:str):str { form[name] ?? fallback }
+    {
+        name: keep("name", ""), blurb: keep("blurb", ""),
+        cadences: choices(promotion.cadences, keep("cadence", "weekly")),
+        arts: choices(["coin", "ship", "broom", "bug", "scroll"], keep("art", "coin")),
+        starts: keep("starts", format.day(ctx.now)), ends: keep("ends", format.day(ctx.now + 7 * 86400000)),
+        rewards: [
+            {value: "multiplier", label: "Multiplier (percent)", selected: keep("reward", "multiplier") != "fixed"},
+            {value: "fixed", label: "Fixed bonus (XP)", selected: keep("reward", "multiplier") == "fixed"}
+        ],
+        amount: keep("amount", "200"), grace: keep("grace", "0"),
+        categories: [
+            {value: "dependency_upgrade", label: "Dependency upgrades", selected: keep("category", "") == "dependency_upgrade"},
+            {value: "jvm_migration", label: "JVM migrations", selected: keep("category", "") == "jvm_migration"},
+            {value: "static_analysis_finding", label: "Static analysis findings", selected: keep("category", "") == "static_analysis_finding"}
+        ],
+        rules: keep("rules", ""), subjects: keep("subjects", ""), projects: keep("projects", ""), guilds: keep("guilds", "")
+    }
+}
+
+val previewValues = fn(p:ops.Preview|nil):any {
+    if (p == nil) { return false }
+    val preview = p as ops.Preview
+    val shown = if (len(preview.items) <= 50) { preview.items } else { preview.items[0:50] }
+    {
+        summary: "${format.count(len(preview.items), "open quest")} would qualify, adding ${preview.extraXp} XP beyond what running promotions already give.",
+        hasItems: len(preview.items) > 0,
+        items: shown /> map(fn(i:ops.PreviewItem):any {
+            {title: "${format.categoryLabel(i.listing.quest.category)}: ${i.listing.quest.subject}", project: i.listing.projectName, bonus: i.bonus, extra: i.extra}
+        })
+    }
+}
+
+val promotionsPage = fn(office:Office, visit:Visit, form:map<str, str>, preview:ops.Preview|nil, notice:str, error:str):http.Answer {
+    val now = visit.ctx.now
+    val rows:list<any> = promotion.all(office.db) /> map(fn(p:promotion.Promotion):any {
+        val status = if (p.cancelledAt != nil) { "Cancelled" } else if (now < p.startsAt) { "Upcoming" } else if (promotion.runsAt(p, now)) { "Running" } else { "Ended" }
+        {
+            id: p.id, name: p.name, reward: promotion.rewardLabel(p), window: "${format.day(p.startsAt)} to ${format.day(p.endsAt)}",
+            status: status, cancellable: p.cancelledAt == nil && now < promotion.closesAt(p), csrf: visit.session.csrf
+        }
+    })
+    render(office, visit, "promotions", "Promotions", "admin-promotions", {
+        form: formValues(visit.ctx, form), preview: previewValues(preview),
+        hasPromotions: len(rows) > 0, promotions: rows
+    }, notice, error)
+}
+
+val seasonsPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val rows:list<any> = season.list(office.db) /> map(fn(s:season.Season):any {
+        {
+            id: s.id, name: s.name, window: "${format.day(s.startsAt)} to ${format.day(s.endsAt)}",
+            status: if (s.closed) { "Closed" } else if (visit.ctx.now < s.startsAt) { "Upcoming" } else if (visit.ctx.now < s.endsAt) { "Running" } else { "Ended" },
+            open: !s.closed, csrf: visit.session.csrf
+        }
+    })
+    render(office, visit, "seasons", "Seasons", "admin-seasons", {seasons: rows}, notice, error)
+}
+
+type ProjectRow = {id: str, name: str}
+
+val projectRows = fn(db:sqlite.Database):list<ProjectRow> {
+    sqlite.query(db, "SELECT id, name FROM project ORDER BY name") as list<ProjectRow>
+}
+
+val applicabilityPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val projects = projectRows(office.db)
+    val declared:list<any> = projects /> reduce([], fn(acc:list<any>, p:ProjectRow):list<any> {
+        acc + (applicability.declarations(office.db, p.id) /> map(fn(d:applicability.Declaration):any {
+            {project: p.name, projectId: p.id, kind: d.kind, kindLabel: string.join(string.split(d.kind, "_"), " "), reason: d.reason, csrf: visit.session.csrf}
+        }))
+    })
+    render(office, visit, "applicability", "Not applicable", "admin-applicability", {
+        projectOptions: projects /> map(fn(p:ProjectRow):any { {value: p.id, label: p.name} }),
+        kindOptions: observation.kinds /> map(fn(k:str):any { {value: k, label: string.join(string.split(k, "_"), " ")} }),
+        hasDeclarations: len(declared) > 0, declarations: declared
+    }, notice, error)
+}
+
+type AwardRow = {id: num, project: str, category: str, subject: str, net: num}
+
+val ledgerPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val awards = sqlite.query(office.db, "SELECT l.id, p.name AS project, o.category, o.subject, (SELECT SUM(base_xp + promo_xp) FROM xp_ledger c WHERE c.id = l.id OR c.corrects = l.id) AS net FROM xp_ledger l JOIN project p ON p.id = l.project_id JOIN opportunity o ON o.id = l.opportunity_id WHERE l.entry = 'award' ORDER BY l.occurred_at DESC, l.id DESC LIMIT 50") as list<AwardRow>
+    val rows:list<any> = awards /> map(fn(a:AwardRow):any {
+        {id: a.id, project: a.project, quest: "${format.categoryLabel(a.category)}: ${a.subject}", net: a.net, csrf: visit.session.csrf}
+    })
+    render(office, visit, "ledger", "Ledger", "admin-ledger", {hasEntries: len(rows) > 0, entries: rows}, notice, error)
+}
+
+val questsPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val found = board.list(office.db, ["unverifiable"])
+    val shown = if (len(found) <= 100) { found } else { found[0:100] }
+    val rows:list<any> = shown /> map(fn(l:board.Listing):any {
+        {
+            id: l.quest.id, href: format.segment(l.quest.id), title: "${format.categoryLabel(l.quest.category)}: ${l.quest.subject}",
+            project: l.projectName, reason: l.quest.reason, csrf: visit.session.csrf
+        }
+    })
+    render(office, visit, "quests", "Unverifiable quests", "admin-quests", {
+        count: format.count(len(found), "unverifiable quest"), hasQuests: len(rows) > 0, quests: rows
+    }, notice, error)
+}
+
+val auditPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val rows:list<any> = audit.recent(office.db, 200) /> map(fn(e:audit.Entry):any {
+        {when: format.date(e.at), actor: e.actor, action: e.action, subject: e.subject, details: e.details}
+    })
+    render(office, visit, "audit", "Audit log", "admin-audit", {hasEntries: len(rows) > 0, entries: rows}, notice, error)
+}
+
+// Changes
+
+/**
+ * The domain errors a form can cause; anything else is a real failure and is
+ * allowed to propagate.
+ */
+val expected:list<str> = ["admin", "promotion", "season", "applicability", "ledger", "domain"]
+
+val refusalOf = fn(work:fn<any|nil>):str {
+    defer onerror(e) {
+        val failure = e as map<str, any>
+        val kind = failure["type"] as str
+        if (contains(expected, kind)) { return (failure["msg"] as str) }
+        throw e
+    }
+    work()
+    ""
+}
+
+val byOf = fn(visit:Visit):ops.By { {actor: visit.session.actor, now: visit.ctx.now, wall: time.nowMs()} }
+
+/**
+ * Wraps a POST: a signed-in session and the right CSRF token, then the change.
+ */
+val change = fn(office:Office, handle:fn<http.Answer, Visit, map<str, str>>):http.Handler {
+    fn(request:http.Request):http.Response {
+        match visitOf(office, request) {
+            nil => redirect("/admin")
+            visit => {
+                val form = http.form(request)
+                if (form["csrf"] != visit.session.csrf) {
+                    answer(403, view.messagePage("admin", "Not allowed", "Stale or forged form",
+                        "That request did not carry this session's token. Go back to the Office and try again.", office.dataMode))
+                } else { handle(visit, form) }
+            }
+        }
+    }
+}
+
+val signedInPage = fn(office:Office, page:fn<http.Answer, Office, Visit, str, str>):http.Handler {
+    fn(request:http.Request):http.Response {
+        match visitOf(office, request) {
+            nil => redirect("/admin")
+            visit => page(office, visit, request.query["done"] ?? "", "")
+        }
+    }
+}
+
+val login = fn(office:Office, error:str):http.Answer {
+    answer(if (error == "") { 200 } else { 403 }, view.page("admin", "Sign in · Game Master's Office", office.dataMode, "admin-login", {error: if (error == "") { nil } else { error }}))
+}
+
+/**
+ * The routes of an open Office.
+ */
+export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:str, context:fn<pages.Ctx>):list<http.Route> {
+    val office:Office = {db: db, settings: settings, dataMode: dataMode, context: context}
+    val finish = fn(visit:Visit, refusal:str, to:str, done:str, again:fn<http.Answer, str>):http.Answer {
+        if (refusal == "") { redirect("$to?done=$done") } else { again(refusal) }
+    }
+    [
+        ["GET", "/admin", fn(request:http.Request):http.Response {
+            match visitOf(office, request) {
+                nil => login(office, "")
+                visit => homePage(office, visit, "", "")
+            }
+        }],
+        ["POST", "/admin/login", fn(request:http.Request):http.Response {
+            val form = http.form(request)
+            val signed = access.signIn(db, settings, form["key"] ?? "", form["name"] ?? "", time.nowMs())
+            if (signed == nil) {
+                println("Game Master sign-in refused")
+                if (settings.failDelayMs > 0) { time.sleepMs(settings.failDelayMs) }
+                return login(office, "That key and name were not accepted.")
+            }
+            val good = signed as access.SignedIn
+            redirect("/admin", cookieFor(settings, good.token, 28800))
+        }],
+        ["POST", "/admin/logout", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            access.signOut(db, visit.token)
+            redirect("/admin", cookieFor(settings, "", 0))
+        })],
+        ["GET", "/admin/promotions", signedInPage(office, fn(o:Office, v:Visit, n:str, e:str):http.Answer { promotionsPage(o, v, {}, nil, n, e) })],
+        ["POST", "/admin/promotions", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val again = fn(message:str):http.Answer { promotionsPage(office, visit, form, nil, "", message) }
+            if (form["step"] == "publish") {
+                val refusal = refusalOf(fn() { ops.createPromotion(db, visit.ctx.policy, draftFrom(form), byOf(visit)) })
+                return finish(visit, refusal, "/admin/promotions", "published", again)
+            }
+            var preview:ops.Preview|nil = nil
+            val refusal = refusalOf(fn() { preview = ops.preview(db, visit.ctx.policy, draftFrom(form), visit.ctx.now) })
+            if (refusal == "") { promotionsPage(office, visit, form, preview, "", "") } else { again(refusal) }
+        })],
+        ["POST", "/admin/promotions/cancel", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.cancelPromotion(db, form["id"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/promotions", "cancelled", fn(m:str):http.Answer { promotionsPage(office, visit, {}, nil, "", m) })
+        })],
+        ["GET", "/admin/seasons", signedInPage(office, seasonsPage)],
+        ["POST", "/admin/seasons", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.createSeason(db, field(form, "name"), dayField(form, "starts"), dayField(form, "ends"), byOf(visit)) })
+            finish(visit, refusal, "/admin/seasons", "season", fn(m:str):http.Answer { seasonsPage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/seasons/close", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.closeSeason(db, form["id"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/seasons", "closed", fn(m:str):http.Answer { seasonsPage(office, visit, "", m) })
+        })],
+        ["GET", "/admin/applicability", signedInPage(office, applicabilityPage)],
+        ["POST", "/admin/applicability", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.declareNotApplicable(db, form["project"] ?? "", form["kind"] ?? "", field(form, "reason"), byOf(visit)) })
+            finish(visit, refusal, "/admin/applicability", "declared", fn(m:str):http.Answer { applicabilityPage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/applicability/clear", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.clearNotApplicable(db, form["project"] ?? "", form["kind"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/applicability", "cleared", fn(m:str):http.Answer { applicabilityPage(office, visit, "", m) })
+        })],
+        ["GET", "/admin/ledger", signedInPage(office, ledgerPage)],
+        ["POST", "/admin/ledger/adjust", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.adjustAward(db, number(form, "entry"), number(form, "xp"), field(form, "reason"), byOf(visit)) })
+            finish(visit, refusal, "/admin/ledger", "adjusted", fn(m:str):http.Answer { ledgerPage(office, visit, "", m) })
+        })],
+        ["GET", "/admin/quests", signedInPage(office, questsPage)],
+        ["POST", "/admin/quests/dismiss", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.dismissQuest(db, form["id"] ?? "", field(form, "reason"), byOf(visit)) })
+            finish(visit, refusal, "/admin/quests", "dismissed", fn(m:str):http.Answer { questsPage(office, visit, "", m) })
+        })],
+        ["GET", "/admin/audit", signedInPage(office, auditPage)]
+    ]
+}

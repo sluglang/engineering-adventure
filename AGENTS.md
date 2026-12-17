@@ -62,6 +62,9 @@ failures before changing the environment.
   - `src/adventure/game/activity.slug`: activity feed (guild at event time).
   - `src/adventure/opportunity/board.slug`: quest read models (listings,
     conditions with evidence, generations).
+  - `src/adventure/admin/`: `access.slug` (one key, hashed sessions, CSRF),
+    `operations.slug` (every Game Master change, audited in the same unit),
+    `audit.slug` (append-only). `web/admin.slug` holds the Office's routes.
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
     (shell, nav, templates), `pages.slug` (page data per route), `format.slug`
     (dates, relative times, labels, URL-safe ids), `app.slug` (routes,
@@ -109,6 +112,10 @@ Findings from the Milestone 1 probe:
   fails with "this match has no type": bind it first with a type
   (`val x:num = match ...`), and prefer `if (v == nil) { return nil }` plus
   `v as T` over a `match` with a `nil => nil` arm.
+- `any` does not include nil: a helper that may return nothing needs
+  `any|nil`, and a `map<str, any>` cannot hold nil values.
+- Catch expected errors with `defer onerror(e)` returning from a helper; `e`
+  is a map with `type` and `msg`.
 - Doc blocks (`/** */`) are top level only (use `//` inside functions), need a `*`
   at the start of every non-empty line, and the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.

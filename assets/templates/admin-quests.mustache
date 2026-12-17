@@ -1,0 +1,7 @@
+      {{{header}}}
+      <section class="card"><h2 class="headline-sm">Unverifiable quests</h2>
+        <p class="muted">{{count}}. Dismissing withdraws a quest and awards nothing. If later evidence shows the gap still exists, it returns.</p>
+        {{#hasQuests}}<div class="table-wrap"><table><thead><tr><th>Quest</th><th>Project</th><th>Why</th><th>Dismiss</th></tr></thead><tbody>
+          {{#quests}}<tr><td><a href="/quests/{{href}}">{{title}}</a></td><td>{{project}}</td><td>{{reason}}</td><td><form class="filters" method="post" action="/admin/quests/dismiss"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}"><label>Reason <input type="text" name="reason" required></label><button class="btn secondary" type="submit">Dismiss</button></form></td></tr>{{/quests}}
+        </tbody></table></div>{{/hasQuests}}
+      </section>

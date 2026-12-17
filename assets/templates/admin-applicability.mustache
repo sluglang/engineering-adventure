@@ -1,0 +1,18 @@
+      {{{header}}}
+      <section class="card" aria-labelledby="new-title">
+        <h2 id="new-title" class="headline-sm">Declare an aspect not applicable</h2>
+        <p class="muted">For example, a Python service has no JVM. This is never inferred.</p>
+        <form class="stack" method="post" action="/admin/applicability">
+          <input type="hidden" name="csrf" value="{{csrf}}">
+          <label>Project <select name="project">{{#projectOptions}}<option value="{{value}}">{{label}}</option>{{/projectOptions}}</select></label>
+          <label>Aspect <select name="kind">{{#kindOptions}}<option value="{{value}}">{{label}}</option>{{/kindOptions}}</select></label>
+          <label>Reason <input type="text" name="reason" required></label>
+          <button class="btn primary" type="submit">Declare</button>
+        </form>
+      </section>
+      <section class="card"><h2 class="headline-sm">Declarations</h2>
+        {{#hasDeclarations}}<div class="table-wrap"><table><thead><tr><th>Project</th><th>Aspect</th><th>Reason</th><th></th></tr></thead><tbody>
+          {{#declarations}}<tr><td>{{project}}</td><td>{{kindLabel}}</td><td>{{reason}}</td><td><form method="post" action="/admin/applicability/clear"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="project" value="{{projectId}}"><input type="hidden" name="kind" value="{{kind}}"><button class="btn secondary" type="submit">Clear</button></form></td></tr>{{/declarations}}
+        </tbody></table></div>{{/hasDeclarations}}
+        {{^hasDeclarations}}<p class="muted">Nothing is declared not applicable.</p>{{/hasDeclarations}}
+      </section>

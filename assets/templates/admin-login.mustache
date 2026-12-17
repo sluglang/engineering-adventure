@@ -1,0 +1,10 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Game Master's Office</span>
+        <h1 id="page-title" class="headline-lg">Sign in</h1>
+        {{#error}}<p class="notice warn" role="alert">{{error}}</p>{{/error}}
+        <form class="stack" method="post" action="/admin/login">
+          <label>Your name (recorded on every change) <input type="text" name="name" maxlength="60" required autocomplete="name"></label>
+          <label>Game Master key <input type="password" name="key" required autocomplete="current-password"></label>
+          <button class="btn primary" type="submit">Enter the Office</button>
+        </form>
+      </section>

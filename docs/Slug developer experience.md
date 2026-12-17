@@ -185,6 +185,12 @@ in the standard modules; each took a few lines to write (`std.sort` with a
 comparator is there). Percent-encoding matters for any server that builds
 links from ids, so a `slug.net.http` or `slug.url` `encode` would help.
 
+### 21. No password hashing and no date functions
+`slug.crypto` offers SHA-256 but no password hash (bcrypt, scrypt or Argon2), so
+an application cannot safely keep user passwords and we used one shared high
+entropy key instead. `slug.time` has no calendar conversion either, so formatting
+and parsing dates meant writing the civil-date arithmetic by hand.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

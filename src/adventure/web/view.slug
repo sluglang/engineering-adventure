@@ -38,7 +38,16 @@ val parsed:map<str, mustache.Template> = {
     "quest": mustache.parse(assets.templates["quest"] ?? ""),
     "quest-list": mustache.parse(assets.templates["quest-list"] ?? ""),
     "trading-post": mustache.parse(assets.templates["trading-post"] ?? ""),
-    "guild-flyer": mustache.parse(assets.templates["guild-flyer"] ?? "")
+    "guild-flyer": mustache.parse(assets.templates["guild-flyer"] ?? ""),
+    "admin-header": mustache.parse(assets.templates["admin-header"] ?? ""),
+    "admin-login": mustache.parse(assets.templates["admin-login"] ?? ""),
+    "admin-home": mustache.parse(assets.templates["admin-home"] ?? ""),
+    "admin-promotions": mustache.parse(assets.templates["admin-promotions"] ?? ""),
+    "admin-seasons": mustache.parse(assets.templates["admin-seasons"] ?? ""),
+    "admin-applicability": mustache.parse(assets.templates["admin-applicability"] ?? ""),
+    "admin-ledger": mustache.parse(assets.templates["admin-ledger"] ?? ""),
+    "admin-quests": mustache.parse(assets.templates["admin-quests"] ?? ""),
+    "admin-audit": mustache.parse(assets.templates["admin-audit"] ?? "")
 }
 
 val withCurrent = fn(items:list<NavItem>, key:str):list<{href: str, label: str, icon: str, current: bool}> {

@@ -1,0 +1,8 @@
+      {{{header}}}
+      <section class="card"><h2 class="headline-sm">Audit log</h2>
+        <p class="muted">Names are what each person typed at sign-in. The key is shared, so a name is a claim, not proof.</p>
+        {{#hasEntries}}<div class="table-wrap"><table><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Subject</th><th>Details</th></tr></thead><tbody>
+          {{#entries}}<tr><td>{{when}}</td><td>{{actor}}</td><td>{{action}}</td><td class="mono">{{subject}}</td><td class="mono">{{details}}</td></tr>{{/entries}}
+        </tbody></table></div>{{/hasEntries}}
+        {{^hasEntries}}<p class="muted">Nothing has been changed yet.</p>{{/hasEntries}}
+      </section>

@@ -5,6 +5,8 @@ val {map} = import("slug.std")
 val assets = import("adventure.web.assets")
 val view = import("adventure.web.view")
 val pages = import("adventure.web.pages")
+val admin = import("adventure.web.admin")
+val access = import("adventure.admin.access")
 val format = import("adventure.web.format")
 val clock = import("adventure.simulator.clock")
 val state = import("adventure.intelligence.state")
@@ -20,7 +22,7 @@ export val demoMode:str = "Demo: simulated organization"
 val securityHeaders:map<str, str> = {
     "x-content-type-options": "nosniff",
     "referrer-policy": "same-origin",
-    "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
 }
 
 val html = fn(status:num, body:str):http.Answer {
@@ -30,8 +32,7 @@ val html = fn(status:num, body:str):http.Answer {
 val comingSoon:list<{key: str, path: str, title: str, message: str}> = [
     {key: "expeditions", path: "/expeditions", title: "Expeditions", message: "No expeditions have been launched."},
     {key: "hall-of-fame", path: "/hall-of-fame", title: "Hall of Fame", message: "The Hall of Fame awaits its first champion."},
-    {key: "me", path: "/me", title: "Trophy Cabinet", message: "Your honours will be displayed here."},
-    {key: "admin", path: "/admin", title: "Game Master's Office", message: "Administration is not available yet."}
+    {key: "me", path: "/me", title: "Trophy Cabinet", message: "Your honours will be displayed here."}
 ]
 
 val staticFile = fn(request:http.Request):http.Response {
@@ -69,7 +70,7 @@ val found = fn(page:str|nil, dataMode:str):http.Response {
  * The routes. In demo mode pages are drawn at the simulated clock and read the
  * simulated observations; otherwise they use real time and real observations.
  */
-export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handler {
+export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:access.Settings|nil = nil):http.Handler {
     val demo = dataMode == demoMode
     val policy = policyModule.load(policyModule.configuredPath())
     val freshness = state.policyFromConfig()
@@ -82,7 +83,18 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handle
             html(200, view.messagePage(p.key, "Coming soon", p.title, p.message, dataMode))
         }]
     })
-    http.router([
+    // With no Game Master key the Office does not exist: its paths answer 404.
+    val officeRoutes:list<http.Route> = match office {
+        nil => {
+            val closed = fn(request:http.Request):http.Response {
+                html(404, view.messagePage("admin", "Game Master's Office", "The Office is closed",
+                    "No Game Master key is configured, so administration is switched off.", dataMode))
+            }
+            [["GET", "/admin", closed], ["POST", "/admin/*rest", closed]]
+        }
+        settings => admin.routes(db, settings, dataMode, context)
+    }
+    http.router(officeRoutes + [
         ["GET", "/", fn(request:http.Request):http.Response { html(200, pages.home(context())) }],
         ["GET", "/activity", fn(request:http.Request):http.Response { html(200, pages.activityPage(context())) }],
         ["GET", "/guilds", fn(request:http.Request):http.Response { html(200, pages.guilds(context())) }],

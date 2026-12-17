@@ -1,0 +1,16 @@
+      {{{header}}}
+      <section class="card" aria-labelledby="new-title">
+        <h2 id="new-title" class="headline-sm">New season</h2>
+        <form class="stack" method="post" action="/admin/seasons">
+          <input type="hidden" name="csrf" value="{{csrf}}">
+          <label>Name <input type="text" name="name" required></label>
+          <label>Starts <input type="date" name="starts" required></label>
+          <label>Ends (exclusive) <input type="date" name="ends" required></label>
+          <button class="btn primary" type="submit">Create season</button>
+        </form>
+      </section>
+      <section class="card"><h2 class="headline-sm">Seasons</h2>
+        <div class="table-wrap"><table><thead><tr><th>Name</th><th>Window</th><th>Status</th><th></th></tr></thead><tbody>
+          {{#seasons}}<tr><td>{{name}}</td><td>{{window}}</td><td>{{status}}</td><td>{{#open}}<form method="post" action="/admin/seasons/close"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}"><button class="btn secondary" type="submit">Close</button></form>{{/open}}</td></tr>{{/seasons}}
+        </tbody></table></div>
+      </section>

@@ -8,6 +8,7 @@ val portfolio = import("adventure.domain.portfolio")
 val clock = import("adventure.simulator.clock")
 val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
+val access = import("adventure.admin.access")
 
 /**
  * Starts Engineering Adventure: opens and migrates the database, then serves
@@ -57,10 +58,23 @@ val main = fn() {
         println("Live simulation: one ${cfg("simulator.tick_hours", 6)}h tick every ${liveSeconds}s")
     }
 
+    // The Game Master's Office opens only with a key; the demo makes one up.
+    val configured = cfg("adventure.game_master_key", "") as str
+    val behindHttps = cfg("adventure.behind_https", false) == true
+    val key = if (configured == "" && mode == "demo") {
+        val made = access.newKey()
+        println("Game Master key for this run (demo): $made")
+        made
+    } else { configured }
+    val office = access.settingsFor(key, host, behindHttps)
+    if (office == nil && key != "") {
+        println("Game Master's Office is closed: $host is reachable by others; set adventure.behind_https once an HTTPS proxy fronts the application")
+    }
+
     val listener = tcp.listen(host, port)
     val stop = signal.notify(["int", "term"])
     spawn { select { recv stop }; close(haltSink); tcp.close(listener) }
     println("Engineering Adventure listening on http://$host:$port/ (Ctrl-C to stop)")
-    http.serve(listener, app.handler(database, if (mode == "demo") { app.demoMode } else { app.liveMode }))
+    http.serve(listener, app.handler(database, if (mode == "demo") { app.demoMode } else { app.liveMode }, office))
     println("Stopped.")
 }

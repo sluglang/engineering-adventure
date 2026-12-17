@@ -1,0 +1,11 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Game Master's Office</span>
+        <h1 id="page-title" class="headline-lg">{{title}}</h1>
+        <nav class="subnav" aria-label="Administration">
+          {{#sections}}<a href="{{href}}"{{#current}} aria-current="page"{{/current}}>{{label}}</a>{{/sections}}
+          <form method="post" action="/admin/logout"><input type="hidden" name="csrf" value="{{csrf}}"><button class="btn secondary" type="submit">Sign out {{actor}}</button></form>
+        </nav>
+        <p class="body-sm muted">The game's time is {{gameTime}}. Dates below are UTC days.</p>
+      </section>
+      {{#notice}}<p class="notice good" role="status">{{notice}}</p>{{/notice}}
+      {{#error}}<p class="notice warn" role="alert">{{error}}</p>{{/error}}

@@ -1,0 +1,179 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val str = import("slug.string")
+val bytes = import("slug.bytes")
+val http = import("slug.net.http")
+val {map} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val app = import("adventure.web.app")
+val access = import("adventure.admin.access")
+val promo = import("adventure.game.promotion")
+val seasons = import("adventure.game.season")
+
+val key = "0123456789abcdef0123456789abcdef"
+val settings:access.Settings = {key: key, secureCookie: false, failDelayMs: 0}
+
+val setup = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    sqlite.exec(d, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason) VALUES ('q1', 'q1', 1, 'p1', 'dependency_upgrade', '<b>lib</b>', 'minor', 'unverifiable', 15, 'dependency.minor', 1, '1', '2', 0, 0, 'data is stale')")
+    d
+}
+
+val send = fn(handle:http.Handler, method:str, path:str, cookie:str = "", body:str = ""):{status: num, headers: map<str, str>, body: str} {
+    val request:http.Request = {
+        method: method, path: path, query: {}, params: {},
+        headers: {"cookie": cookie, "content-type": "application/x-www-form-urlencoded"},
+        body: str.toBytes(body)
+    }
+    val a = handle(request) as {status: num, headers: map<str, str>, body: str|bytes|nil}
+    val text:str = match a.body { s:str => s; b:bytes => str.fromBytes(b); _ => "" }
+    {status: a.status, headers: a.headers, body: text}
+}
+
+val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), str.toBytes(needle)) != nil }
+
+type Entry = {handle: http.Handler, cookie: str, csrf: str}
+
+// Signs in and reads the CSRF token back from the page.
+val enter = fn(d:sqlite.Database):Entry {
+    val h = app.handler(d, app.liveMode, settings)
+    val r = send(h, "POST", "/admin/login", "", "name=Morgan&key=$key")
+    test.assertEqual(r.status, 303)
+    val cookie = str.split(r.headers["set-cookie"] ?? "", ";")[0]
+    val page = send(h, "GET", "/admin", cookie)
+    val csrf = str.split(str.split(page.body, "name=\"csrf\" value=\"")[1], "\"")[0]
+    {handle: h, cookie: cookie, csrf: csrf}
+}
+
+val post = fn(e:Entry, path:str, form:str):{status: num, headers: map<str, str>, body: str} {
+    send(e.handle, "POST", path, e.cookie, "csrf=${e.csrf}&$form")
+}
+
+@test
+export val withNoKeyTheOfficeDoesNotExist = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    test.assertEqual(send(h, "GET", "/admin").status, 404)
+    test.assertEqual(send(h, "GET", "/admin/audit").status, 404)
+    test.assertEqual(send(h, "POST", "/admin/login", "", "name=a&key=$key").status, 404)
+}
+
+@test
+export val visitorsSeeOnlyTheSignInForm = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val h = app.handler(d, app.liveMode, settings)
+    test.assertTrue(has(send(h, "GET", "/admin").body, "Game Master key"))
+    test.assertEqual(send(h, "GET", "/admin/audit").status, 303)
+    test.assertEqual(send(h, "GET", "/admin/audit", "ea_office=forged").status, 303)
+    test.assertEqual(send(h, "POST", "/admin/seasons", "", "name=x").status, 303)
+    val wrong = send(h, "POST", "/admin/login", "", "name=Morgan&key=nope")
+    test.assertEqual(wrong.status, 403)
+    test.assertEqual(wrong.headers["set-cookie"], nil)
+}
+
+@test
+export val signingInSetsALockedDownCookieAndSigningOutEndsIt = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val h = app.handler(d, app.liveMode, settings)
+    val set = send(h, "POST", "/admin/login", "", "name=Morgan&key=$key").headers["set-cookie"] ?? ""
+    test.assertTrue(has(set, "HttpOnly"))
+    test.assertTrue(has(set, "SameSite=Strict"))
+    test.assertTrue(has(set, "Path=/admin"))
+    test.assertFalse(has(set, "Secure"))
+    val behind = app.handler(d, app.liveMode, settings + {secureCookie: true})
+    test.assertTrue(has(send(behind, "POST", "/admin/login", "", "name=Morgan&key=$key").headers["set-cookie"] ?? "", "; Secure"))
+    val e = enter(d)
+    test.assertEqual(send(e.handle, "GET", "/admin/audit", e.cookie).headers["cache-control"], "no-store")
+    test.assertEqual(post(e, "/admin/logout", "").status, 303)
+    test.assertEqual(send(e.handle, "GET", "/admin/audit", e.cookie).status, 303)
+}
+
+@test
+export val aPostWithoutTheSessionTokenChangesNothing = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val e = enter(d)
+    val r = send(e.handle, "POST", "/admin/seasons", e.cookie, "csrf=wrong&name=S&starts=2030-01-01&ends=2030-02-01")
+    test.assertEqual(r.status, 403)
+    test.assertEqual(seasons.list(d), [])
+}
+
+@test
+export val everyAdministrationPageRenders = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val e = enter(d)
+    ["/admin", "/admin/promotions", "/admin/seasons", "/admin/applicability", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
+        test.assertEqual(send(e.handle, "GET", path, e.cookie).status, 200)
+        nil
+    })
+    val quests = send(e.handle, "GET", "/admin/quests", e.cookie).body
+    test.assertTrue(has(quests, "data is stale"))
+    test.assertFalse(has(quests, "<b>lib</b>"))
+}
+
+val promotionForm = "name=Flash+Sale&blurb=Go&cadence=weekly&art=coin&starts=2030-01-01&ends=2030-01-08&reward=multiplier&amount=200&grace=0&category=&rules=&subjects=&projects=&guilds="
+
+@test
+export val promotionsArePreviewedThenPublishedThenCancelled = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    sqlite.exec(d, "UPDATE opportunity SET status = 'available'")
+    val e = enter(d)
+    val preview = post(e, "/admin/promotions", "$promotionForm&step=preview")
+    test.assertEqual(preview.status, 200)
+    test.assertTrue(has(preview.body, "1 open quest would qualify, adding 15 XP"))
+    test.assertTrue(has(preview.body, "value=\"Flash Sale\""))
+    test.assertEqual(promo.all(d), [])
+    val published = post(e, "/admin/promotions", "$promotionForm&step=publish")
+    test.assertEqual(published.headers["location"], "/admin/promotions?done=published")
+    test.assertEqual(len(promo.all(d)), 1)
+    val id = promo.all(d)[0].id
+    test.assertEqual(post(e, "/admin/promotions/cancel", "id=$id").status, 303)
+    test.assertTrue(promo.all(d)[0].cancelledAt != nil)
+    test.assertTrue(has(send(e.handle, "GET", "/admin/audit", e.cookie).body, "promotion.cancel"))
+}
+
+@test
+export val badInputIsExplainedAndChangesNothing = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val e = enter(d)
+    val r = post(e, "/admin/promotions", "name=x&blurb=y&cadence=weekly&starts=2030-02-31&ends=2030-03-01&reward=multiplier&amount=200&step=publish")
+    test.assertEqual(r.status, 400)
+    test.assertTrue(has(r.body, "starts must be a date"))
+    test.assertTrue(has(r.body, "value=\"x\""))
+    test.assertEqual(promo.all(d), [])
+    val overlap = "name=S&starts=2030-01-01&ends=2030-02-01"
+    test.assertEqual(post(e, "/admin/seasons", overlap).status, 303)
+    val second = post(e, "/admin/seasons", overlap)
+    test.assertEqual(second.status, 400)
+    test.assertTrue(has(second.body, "overlaps season"))
+    test.assertEqual(len(seasons.list(d)), 1)
+}
+
+@test
+export val declarationsDismissalsAndSeasonClosingWork = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val e = enter(d)
+    test.assertEqual(post(e, "/admin/applicability", "project=p1&kind=jvm_version&reason=Python").status, 303)
+    test.assertTrue(has(send(e.handle, "GET", "/admin/applicability", e.cookie).body, "Python"))
+    test.assertEqual(post(e, "/admin/applicability/clear", "project=p1&kind=jvm_version").status, 303)
+    test.assertEqual(post(e, "/admin/quests/dismiss", "id=q1&reason=gone").status, 303)
+    val rows = sqlite.query(d, "SELECT status FROM opportunity WHERE id = 'q1'") as list<{status: str}>
+    test.assertEqual(rows[0].status, "withdrawn")
+    test.assertEqual(post(e, "/admin/quests/dismiss", "id=q1&reason=again").status, 400)
+    post(e, "/admin/seasons", "name=S&starts=2030-01-01&ends=2030-02-01")
+    test.assertEqual(post(e, "/admin/seasons/close", "id=${seasons.list(d)[0].id}").status, 303)
+    test.assertTrue(seasons.list(d)[0].closed)
+    test.assertEqual(post(e, "/admin/ledger/adjust", "entry=999&xp=-1&reason=x").status, 400)
+    test.assertEqual(post(e, "/admin/ledger/adjust", "entry=abc&xp=-1&reason=x").status, 400)
+}
