@@ -2,7 +2,10 @@ val sqlite = import("slug.db.sqlite")
 val signal = import("slug.os.signal")
 val tcp = import("slug.net.tcp")
 val http = import("slug.net.http")
+val time = import("slug.time")
 val db = import("adventure.persistence.db")
+val portfolio = import("adventure.domain.portfolio")
+val world = import("adventure.simulator.world")
 val app = import("adventure.web.app")
 
 /**
@@ -22,10 +25,18 @@ val main = fn() {
     db.claimMode(database, mode)
     println("Mode $mode; database $path at schema version ${db.schemaVersion(database)} (applied ${len(applied)} migration(s))")
 
+    if (mode == "demo" && len(portfolio.listGuilds(database)) == 0) {
+        val seed = cfg("simulator.seed", 42)
+        val ticks = cfg("simulator.history_ticks", 60)
+        val tickMs = cfg("simulator.tick_hours", 6) * 3600000
+        println("Simulating $ticks ticks of ${cfg("simulator.tick_hours", 6)}h with seed $seed...")
+        world.run(database, seed, ticks, time.nowMs() - ticks * tickMs, tickMs)
+    }
+
     val listener = tcp.listen(host, port)
     val stop = signal.notify(["int", "term"])
     spawn { select { recv stop }; tcp.close(listener) }
     println("Engineering Adventure listening on http://$host:$port/ (Ctrl-C to stop)")
-    http.serve(listener, app.handler(database))
+    http.serve(listener, app.handler(database, if (mode == "demo") { app.demoMode } else { app.liveMode }))
     println("Stopped.")
 }

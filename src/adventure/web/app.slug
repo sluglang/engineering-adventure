@@ -8,7 +8,8 @@ val view = import("adventure.web.view")
  * HTTP routes. `handler` closes over an open database and returns an
  * ordinary request handler, so tests can call it with a hand-built request.
  */
-export val dataMode:str = "No data sources connected"
+export val liveMode:str = "No data sources connected"
+export val demoMode:str = "Demo: simulated organization"
 
 val securityHeaders:map<str, str> = {
     "x-content-type-options": "nosniff",
@@ -52,12 +53,14 @@ val staticFile = fn(request:http.Request):http.Response {
     }
 }
 
-val notFound = fn(request:http.Request):http.Response {
+val notFound = fn(dataMode:str):http.Handler {
+    fn(request:http.Request):http.Response {
     html(404, view.messagePage("", "Lost in the woods", "Page not found",
         "That path is not on the map. Head back to Headquarters and pick up the trail.", dataMode))
+    }
 }
 
-export val handler = fn(db:sqlite.Database):http.Handler {
+export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handler {
     val comingSoonRoutes = comingSoon /> map(fn(p:{key: str, path: str, title: str, message: str}):http.Route {
         ["GET", p.path, fn(request:http.Request):http.Response {
             html(200, view.messagePage(p.key, "Coming soon", p.title, p.message, dataMode))
@@ -72,6 +75,6 @@ export val handler = fn(db:sqlite.Database):http.Handler {
         }],
         ["GET", "/static/*rest", staticFile]
     ] + comingSoonRoutes + [
-        ["GET", "/*rest", notFound]
+        ["GET", "/*rest", notFound(dataMode)]
     ])
 }

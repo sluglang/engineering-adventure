@@ -144,6 +144,18 @@ That is the better behaviour (a loud, located error), but it contradicts the
 guide, and it made a defensive `match` on the result a compile error
 (`match case is unreachable`). **Suggestion:** update the guide to say it throws.
 
+### 16. `slug.random` loses element types, and typed records are not `Json`
+`Generator.pick`/`shuffle` are `fn<any|nil, list>`/`fn<list, list>`, so
+`rng.shuffle(catalogue)` gives a bare `list` and the next `map(fn(c) { c.name })`
+fails with "parameter `c` has no type". I had to cast the result back
+(`as list<Entry>`) at each use. Separately, a *typed* record value
+(`type Dep = {...}`, e.g. `deps[i]`) is not assignable to `json.Json` even though
+an identical record *literal* is, so building a `map<str, json.Json>` payload
+from typed values needs `as json.Json` per element and explicit
+`list<json.Json>` annotations on `map` results. **Suggestion:** make `pick` and
+`shuffle` generic over the element type, and let a record whose fields are all
+`Json` be assignable to `Json`.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

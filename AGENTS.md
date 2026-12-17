@@ -38,6 +38,8 @@ failures before changing the environment.
   - `src/adventure/intelligence/applicability.slug`: Game Master-declared
     not-applicable aspects (never inferred). Freshness limits are configured
     in `slug.toml` under `[intelligence.freshness]` (hours).
+  - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
+    deterministic, writes through the normal ingestion calls, demo mode only).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
     (shell, nav, page rendering), `app.slug` (routes, security headers).
   - `assets/`: `css/app.css` (hand-written design tokens and components),
@@ -51,7 +53,8 @@ failures before changing the environment.
 - Test command: `/Users/evan/bin/slug/bin/slug tests/all.slug`
 - Required configuration and sample values (`slug.toml`): `adventure.db`
   (database path; SQLite does not create directories), `adventure.host`
-  (`127.0.0.1`), `adventure.port` (`8080`). Use `--adventure.port=...`.
+  (`127.0.0.1`), `adventure.port` (`8080`), `adventure.mode` (`live` or
+  `demo`; demo uses `adventure.demo_db` and the `[simulator]` seed). Use `--adventure.port=...`.
   Ctrl-C or SIGTERM stops the server cleanly.
 
 Findings from the Milestone 1 probe:
@@ -65,6 +68,8 @@ Findings from the Milestone 1 probe:
 - Annotate handler parameters as `http.Handler`/`http.Request`, not bare `fn`.
 - `cfg(key, 5)` throws when the configured value is not a number (the guide
   says it leaves a string).
+- `slug.random`'s `pick`/`shuffle` lose element types (cast back with `as`);
+  typed records are not `json.Json` (use `as json.Json`).
 - Doc blocks (`/** */`) need a `*` at the start of every non-empty line;
   the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.
@@ -106,6 +111,8 @@ this application uses other entries.
   Update `slug-lang/` as an upstream package.
 
 ## Decisions
+
+Non-trivial decisions are recorded in `docs/decisions/` (see its README).
 
 - **Styling (2026-12-16):** CSS is hand-written from the Stitch design tokens
   (`docs/ui/`, `engineering_adventure_design_system.md`), using CSS custom

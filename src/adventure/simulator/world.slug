@@ -1,0 +1,233 @@
+val random = import("slug.random")
+val json = import("slug.fmt.json")
+val sqlite = import("slug.db.sqlite")
+val {map, each, filter, find, range, contains} = import("slug.std")
+val db = import("adventure.persistence.db")
+val portfolio = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val collection = import("adventure.intelligence.collection")
+val applicability = import("adventure.intelligence.applicability")
+
+/**
+ * The simulated engineering organization. It writes only through the same
+ * calls real collectors use (`observation.ingest`, `collection.recordSuccess`
+ * and `recordFailure`) and refuses to run against a database that is not
+ * recorded as a demo database. Everything is deterministic for a given seed:
+ * the random generator for a tick is seeded from the seed and the tick number,
+ * the roster is fixed, and time comes from the caller's clock, never the
+ * system clock. See docs/decisions/2026-12-16-demo-mode-uses-a-separate-database.md.
+ *
+ * Payload shapes (the contract the opportunity engine will read):
+ *   jvm_version              {build, target, runtime}  JVM major versions, as text
+ *   dependency_inventory     {dependencies: [{name, version, direct}]}
+ *   static_analysis_finding  {findings: [{id, severity, rule}]}  all currently open
+ */
+export type RosterGuild = {id: str, name: str, motto: str}
+export type RosterProject = {id: str, name: str, guild: str, stack: str}
+
+export val guilds:list<RosterGuild> = [
+    {id: "underwriting", name: "Underwriting", motto: "Measure twice, bind once"},
+    {id: "claims", name: "Claims", motto: "Every claim deserves a clear answer"},
+    {id: "billing", name: "Billing", motto: "Balanced books, balanced builds"},
+    {id: "platform", name: "Platform", motto: "Solid ground for every quest"}
+]
+
+/**
+ * `stack` is `spring` (Java, Spring Boot), `library` (plain Java) or `python`,
+ * which has no JVM and so is declared not applicable for JVM aspects.
+ */
+export val roster:list<RosterProject> = [
+    {id: "decision-engine", name: "Decision Engine", guild: "underwriting", stack: "spring"},
+    {id: "rating-service", name: "Rating Service", guild: "underwriting", stack: "spring"},
+    {id: "quote-portal", name: "Quote Portal", guild: "underwriting", stack: "spring"},
+    {id: "claims-intake", name: "Claims Intake", guild: "claims", stack: "spring"},
+    {id: "fraud-scoring", name: "Fraud Scoring", guild: "claims", stack: "python"},
+    {id: "adjuster-app", name: "Adjuster App", guild: "claims", stack: "spring"},
+    {id: "invoice-engine", name: "Invoice Engine", guild: "billing", stack: "spring"},
+    {id: "ledger-core", name: "Ledger Core", guild: "billing", stack: "library"},
+    {id: "payments-gateway", name: "Payments Gateway", guild: "billing", stack: "spring"},
+    {id: "build-tools", name: "Build Tools", guild: "platform", stack: "library"},
+    {id: "service-mesh", name: "Service Mesh", guild: "platform", stack: "spring"},
+    {id: "observability-kit", name: "Observability Kit", guild: "platform", stack: "library"}
+]
+
+export val simulatedKinds:list<str> = ["jvm_version", "dependency_inventory", "static_analysis_finding"]
+
+type Dep = {name: str, version: str, direct: bool}
+type Finding = {id: str, severity: str, rule: str}
+type Payload = map<str, json.Json>
+
+val jvmLevels:list<str> = ["8", "11", "17", "21"]
+val rules:list<str> = ["java:S1068", "java:S2259", "java:S3776", "java:S106", "java:S1192", "java:S2095"]
+val severities:list<str> = ["minor", "minor", "major", "major", "critical"]
+val failureMessages:list<str> = ["HTTP 503 from upstream", "request timed out", "HTTP 429 rate limited", "connection reset"]
+
+type Entry = {name: str, versions: list<str>}
+
+val catalogue:list<Entry> = [
+    {name: "org.springframework.boot:spring-boot-starter-web", versions: ["2.7.18", "3.1.12", "3.2.12", "3.3.6"]},
+    {name: "com.fasterxml.jackson.core:jackson-databind", versions: ["2.13.5", "2.15.4", "2.17.2", "2.18.1"]},
+    {name: "org.hibernate.orm:hibernate-core", versions: ["5.6.15", "6.2.13", "6.4.10", "6.6.3"]},
+    {name: "org.apache.commons:commons-lang3", versions: ["3.12.0", "3.13.0", "3.14.0", "3.17.0"]},
+    {name: "ch.qos.logback:logback-classic", versions: ["1.2.13", "1.4.14", "1.5.6", "1.5.12"]},
+    {name: "com.google.guava:guava", versions: ["31.1-jre", "32.1.3-jre", "33.0.0-jre", "33.3.1-jre"]},
+    {name: "org.postgresql:postgresql", versions: ["42.5.6", "42.6.2", "42.7.4", "42.7.5"]},
+    {name: "io.micrometer:micrometer-core", versions: ["1.10.13", "1.11.11", "1.12.10", "1.14.1"]}
+]
+
+val tickRng = fn(seed:num, tickNo:num):random.Generator {
+    random.generator(seed * 1000003 + tickNo * 7919 + 17)
+}
+
+val startingPayload = fn(rng:random.Generator, project:RosterProject, kind:str):Payload {
+    if (kind == "jvm_version") {
+        val level = jvmLevels[rng.below(len(jvmLevels) - 1)]
+        {build: level, target: level, runtime: level}
+    } else if (kind == "dependency_inventory") {
+        val picked = (rng.shuffle(catalogue) as list<Entry>)[0:6]
+        val deps:list<json.Json> = picked /> map(fn(c):json.Json {
+            {name: c.name, version: c.versions[rng.below(len(c.versions))], direct: rng.below(4) != 0}
+        })
+        {dependencies: deps}
+    } else {
+        val count = rng.between(4, 14)
+        val found:list<json.Json> = range(count) /> map(fn(i):json.Json {
+            {id: "${project.id}-0-$i", severity: rng.pick(severities) as str, rule: rng.pick(rules) as str}
+        })
+        {findings: found}
+    }
+}
+
+val nextVersion = fn(name:str, current:str):str {
+    val entry = find(catalogue, fn(c) { c.name == name })
+    match entry {
+        nil => current
+        c => {
+            val at = find(range(len(c.versions)), fn(i) { c.versions[i] == current })
+            match at {
+                nil => current
+                i => if (i + 1 < len(c.versions)) { c.versions[i + 1] } else { current }
+            }
+        }
+    }
+}
+
+val nextJvm = fn(level:str):str {
+    val at = find(range(len(jvmLevels)), fn(i) { jvmLevels[i] == level })
+    match at {
+        nil => level
+        i => if (i + 1 < len(jvmLevels)) { jvmLevels[i + 1] } else { level }
+    }
+}
+
+val evolve = fn(rng:random.Generator, project:RosterProject, tickNo:num, kind:str, previous:Payload):Payload {
+    if (kind == "jvm_version") {
+        if (rng.below(100) < 8) {
+            val level = nextJvm(previous.build as str)
+            {build: level, target: level, runtime: level}
+        } else { previous }
+    } else if (kind == "dependency_inventory") {
+        val deps = previous.dependencies as list<Dep>
+        if (rng.below(100) < 25 && len(deps) > 0) {
+            val victim = rng.below(len(deps))
+            val upgraded:list<json.Json> = range(len(deps)) /> map(fn(i):json.Json {
+                if (i == victim) { (deps[i] + {version: nextVersion(deps[i].name, deps[i].version)}) as json.Json } else { deps[i] as json.Json }
+            })
+            {dependencies: upgraded}
+        } else { previous }
+    } else {
+        val open = previous.findings as list<Finding>
+        val fixed = if (rng.below(100) < 35 && len(open) > 0) { open[rng.between(1, len(open)):] } else { open }
+        val added:list<json.Json> = if (rng.below(100) < 30) {
+            range(rng.between(1, 2)) /> map(fn(i):json.Json {
+                {id: "${project.id}-$tickNo-$i", severity: rng.pick(severities) as str, rule: rng.pick(rules) as str}
+            })
+        } else { [] }
+        val kept:list<json.Json> = fixed /> map(fn(f):json.Json { f as json.Json })
+        {findings: kept + added}
+    }
+}
+
+val requireDemo = fn(d:sqlite.Database):nil {
+    if (db.recordedMode(d) != "demo") {
+        throw {type: "simulator", msg: "the simulator only runs against a database recorded as a demo database"}
+    }
+    nil
+}
+
+val observeOne = fn(d:sqlite.Database, rng:random.Generator, project:RosterProject, tickNo:num, kind:str, now:num):nil {
+    val collector = "sim-" + (if (kind == "static_analysis_finding") { "sonar" } else if (kind == "dependency_inventory") { "deps" } else { "github" })
+    val previous = observation.latest(d, project.id, kind, "simulated")
+    val finishedAt = now + rng.between(1, 5) * 1000
+    if (rng.below(100) < 8) {
+        collection.recordFailure(d, project.id, collector, kind, "simulated", now, finishedAt, rng.pick(failureMessages) as str)
+    } else {
+        val payload = match previous {
+            nil => startingPayload(rng, project, kind)
+            o => evolve(rng, project, tickNo, kind, o.payload)
+        }
+        observation.ingest(d, {
+            projectId: project.id, collector: collector, kind: kind, origin: "simulated",
+            observedAt: now, collectedAt: finishedAt, revision: nil, complete: true, payload: payload
+        })
+        collection.recordSuccess(d, project.id, collector, kind, "simulated", now, finishedAt)
+    }
+    nil
+}
+
+/**
+ * Creates the guilds and projects, declares JVM aspects not applicable for
+ * Python projects, and takes the first observations, at time `now`. Does
+ * nothing if the roster already exists, so it is safe to call on every start.
+ */
+export val populate = fn(d:sqlite.Database, seed:num, now:num):nil {
+    requireDemo(d)
+    if (len(portfolio.listGuilds(d)) > 0) { return nil }
+    guilds /> each(fn(g) { portfolio.createGuild(d, g.id, g.name, now, nil, g.motto) })
+    roster /> each(fn(p) {
+        portfolio.createProject(d, p.id, p.name, p.guild, now, nil)
+        if (p.stack == "python") {
+            applicability.declareNotApplicable(d, p.id, "jvm_version", now, "Python project: no JVM")
+        }
+    })
+    val rng = tickRng(seed, 0)
+    roster /> each(fn(p) {
+        simulatedKinds
+            /> filter(fn(k) { !(p.stack == "python" && k == "jvm_version") })
+            /> each(fn(k) { observeOne(d, rng, p, 0, k, now) })
+    })
+    nil
+}
+
+/**
+ * One tick of simulated time at `now`: every project is observed again
+ * (occasionally a collection fails and produces no observation) and,
+ * rarely, a project moves to another guild.
+ */
+export val tick = fn(d:sqlite.Database, seed:num, tickNo:num, now:num):nil {
+    requireDemo(d)
+    val rng = tickRng(seed, tickNo)
+    roster /> each(fn(p) {
+        simulatedKinds
+            /> filter(fn(k) { !(p.stack == "python" && k == "jvm_version") })
+            /> each(fn(k) { observeOne(d, rng, p, tickNo, k, now) })
+    })
+    if (rng.below(100) < 3) {
+        val p = rng.pick(roster) as RosterProject
+        val owner = portfolio.currentOwner(d, p.id)
+        val others = guilds /> filter(fn(g) { g.id != (owner ?? "") })
+        if (len(others) > 0) {
+            portfolio.transferProject(d, p.id, (rng.pick(others) as RosterGuild).id, now)
+        }
+    }
+    nil
+}
+
+/**
+ * Populates the world at `startMs` and runs `ticks` ticks of `tickMs` each.
+ */
+export val run = fn(d:sqlite.Database, seed:num, ticks:num, startMs:num, tickMs:num):nil {
+    populate(d, seed, startMs)
+    range(1, ticks + 1) /> each(fn(i) { tick(d, seed, i, startMs + i * tickMs) })
+    nil
+}

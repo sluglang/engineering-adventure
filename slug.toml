@@ -18,3 +18,10 @@ pull_request = 48
 source_revision = 48
 quality_gate = 48
 static_analysis_finding = 72
+
+# Demo mode only: the simulated organization is built on first start from this
+# seed (the same seed always gives the same world) and a history of ticks.
+[simulator]
+seed = 42
+history_ticks = 60
+tick_hours = 6

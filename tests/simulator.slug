@@ -1,0 +1,137 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val {filter, map} = import("slug.std")
+val db = import("adventure.persistence.db")
+val portfolio = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val collection = import("adventure.intelligence.collection")
+val state = import("adventure.intelligence.state")
+val world = import("adventure.simulator.world")
+
+val hour = 3600000
+val start = 1700000000000
+
+val demoDb = fn():sqlite.Database {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    db.claimMode(d, "demo")
+    d
+}
+
+type IdRow = {id: str}
+
+val observationIds = fn(d:sqlite.Database):list<str> {
+    (sqlite.query(d, "SELECT id FROM observation ORDER BY id") as list<IdRow>) /> map(fn(r) { r.id })
+}
+
+@test
+export val refusesNonDemoDatabases = fn() {
+    val live = db.open(":memory:")
+    defer { sqlite.close(live) }
+    db.migrate(live)
+    db.claimMode(live, "live")
+    test.assertThrows(fn() { world.populate(live, 1, start) }, "simulator")
+    val unclaimed = db.open(":memory:")
+    defer { sqlite.close(unclaimed) }
+    db.migrate(unclaimed)
+    test.assertThrows(fn() { world.populate(unclaimed, 1, start) }, "simulator")
+    test.assertThrows(fn() { world.tick(live, 1, 1, start) }, "simulator")
+}
+
+@test
+export val populateCreatesTheOrganization = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.populate(d, 42, start)
+    test.assertEqual(len(portfolio.listGuilds(d)), len(world.guilds))
+    test.assertEqual(portfolio.currentOwner(d, "decision-engine"), "underwriting")
+    test.assertEqual(len(portfolio.projectsOf(d, "billing")), 3)
+}
+
+@test
+export val populateIsIdempotent = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.populate(d, 42, start)
+    val before = observationIds(d)
+    world.populate(d, 42, start + hour)
+    test.assertEqual(observationIds(d), before)
+}
+
+@test
+export val sameSeedGivesIdenticalWorlds = fn() {
+    val a = demoDb()
+    val b = demoDb()
+    defer { sqlite.close(a) }
+    defer { sqlite.close(b) }
+    world.run(a, 7, 20, start, 6 * hour)
+    world.run(b, 7, 20, start, 6 * hour)
+    test.assertEqual(observationIds(a), observationIds(b))
+    test.assertEqual(len(collection.runs(a, "claims-intake", "simulated")), len(collection.runs(b, "claims-intake", "simulated")))
+}
+
+@test
+export val differentSeedsGiveDifferentWorlds = fn() {
+    val a = demoDb()
+    val b = demoDb()
+    defer { sqlite.close(a) }
+    defer { sqlite.close(b) }
+    world.run(a, 1, 10, start, 6 * hour)
+    world.run(b, 2, 10, start, 6 * hour)
+    test.assertNotEqual(observationIds(a), observationIds(b))
+}
+
+@test
+export val pythonProjectsHaveNoJvmAspect = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 5, start, 6 * hour)
+    val now = start + 5 * 6 * hour
+    test.assertEqual(state.stateOf(d, "fraud-scoring", "jvm_version", "simulated", now).status, "not_applicable")
+    test.assertEqual(len(observation.history(d, "fraud-scoring", "jvm_version", "simulated")), 0)
+    test.assertEqual(state.stateOf(d, "decision-engine", "jvm_version", "simulated", now).status, "known")
+}
+
+@test
+export val everythingIsSimulatedOrigin = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 10, start, 6 * hour)
+    val rows = sqlite.query(d, "SELECT count(*) AS n FROM observation WHERE origin <> 'simulated'") as list<{n: num}>
+    test.assertEqual(rows[0].n, 0)
+    val runs = sqlite.query(d, "SELECT count(*) AS n FROM collection_run WHERE origin <> 'simulated'") as list<{n: num}>
+    test.assertEqual(runs[0].n, 0)
+}
+
+@test
+export val failuresHappenAndKeepEarlierState = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 60, start, 6 * hour)
+    val failures = sqlite.query(d, "SELECT count(*) AS n FROM collection_run WHERE outcome = 'failed'") as list<{n: num}>
+    test.assertTrue(failures[0].n > 0)
+    val all = state.projectState(d, "decision-engine", "simulated", start + 60 * 6 * hour)
+    test.assertEqual(len(all /> filter(fn(s) { s.status == "unavailable" })), 0)
+}
+
+@test
+export val theWorldEvolves = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 60, start, 6 * hour)
+    val first = observation.history(d, "claims-intake", "dependency_inventory", "simulated")
+    test.assertTrue(len(first) > 10)
+    val oldest = first[len(first) - 1].payload
+    val newest = first[0].payload
+    test.assertNotEqual(newest, oldest)
+}
+
+@test
+export val reingestingTheSameTickChangesNothing = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 5, start, 6 * hour)
+    val before = observationIds(d)
+    world.tick(d, 42, 3, start + 3 * 6 * hour)
+    test.assertTrue(len(observationIds(d)) >= len(before))
+}

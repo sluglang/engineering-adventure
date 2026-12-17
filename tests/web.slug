@@ -96,3 +96,12 @@ export val mobileMenuAndThemeToggleAreAccessible = fn() {
     test.assertTrue(has(body, "href=\"#content\""))
     test.assertTrue(has(body, "aria-label=\"Toggle colour theme\""))
 }
+
+@test
+export val demoModeIsLabelled = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val body = text(get(app.handler(d, app.demoMode), "/"))
+    test.assertTrue(has(body, "Demo: simulated organization"))
+    test.assertFalse(has(body, "No data sources connected"))
+}
