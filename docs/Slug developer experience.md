@@ -106,6 +106,32 @@ trust the guide against the 0.10.0 runtime.
 produces only `name`. Either emit `version = "0.1.0"` or have the pack error
 quote the line to add.
 
+### 11. No substring search in `slug.string`
+Asserting that rendered HTML contains a phrase needed `slug.bytes.find` over
+`toBytes` of both strings, because `slug.string` has `split`, `trim`, `lower` but
+no `contains`/`indexOf`/`startsWith`. Very common for tests and routing.
+**Suggestion:** add `contains`, `indexOf`, `startsWith`, `endsWith`, `replace`.
+
+### 12. A bare `fn` parameter cannot be called with a typed record
+A test helper `get(handle:fn, ...)` that called `handle({method: ...})` failed at
+run time with `annotation_mismatch ... which no check at run time can establish`,
+reciting the whole `Request` record type. The fix (annotate the parameter
+`http.Handler`) is easy once known, but the message is long and the cause (call
+through a bare `fn`) is buried mid-sentence. The docs do say this; surfacing it
+as a compile-time diagnostic would catch it earlier than a test run.
+
+### 13. `http.Request` in the real clutch has more fields than the README shows
+The README's `Request` lists `body`; the type reported at run time also has an
+optional `bodySource` record. Hand-built requests still worked with
+`body: nil`, so it is only a documentation drift, but it is the kind of thing
+that undermines trust in "look it up in the docs".
+
+### 14. Record `+` only sets fields the left type declares
+`data + {dataMode: x}` is rejected when `data`'s type lacks `dataMode`
+("a record merge sets only the fields its type lists"). Sensible for safety,
+but surprising when building a template context from a typed record. A short
+note, or a documented idiom for "extend a record into a wider map", would help.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**
@@ -119,6 +145,8 @@ quote the line to add.
 - **Configuration via `cfg("a.b", default)` + `slug.toml`** is simple and the
   precedence rules are clearly written. `cfg(...) as str` is needed because the
   fallback "controls basic string conversion, not validation".
+- **Embedded assets in sub-folders work** (`asset("css/app.css")`), and
+  `http.mediaType(name)` gives the right `content-type`; both were pleasant.
 - **SQLite file paths:** the database won't create parent directories, so a
   default like `data/app.db` fails on a fresh checkout. Worth a line in the
   sqlite README.
@@ -128,9 +156,7 @@ quote the line to add.
 
 ## Open questions we could not answer from the docs
 
-1. Does `slug-net-http` serve graceful shutdown on `SIGTERM`
-   (`slug.os.signal` exists, but how to stop `http.serve`; presumably close the
-   listener)? Needed for Docker (`docker stop`).
+1. ~~Graceful shutdown~~ Answered by `slug-lang`/signals docs and verified: `signal.notify(["int","term"])` + `spawn { select { recv stop }; tcp.close(listener) }` makes `http.serve` return, and Ctrl-C/SIGTERM then exit cleanly. This pattern deserves a mention in the `slug-net-http` README, where people will look first.
 2. Is the `slug-net-fetch` dependence on `curl` a problem in the standard
    Slug Docker image (is `curl` installed)?
 3. What is the intended story for database migrations? We wrote a small

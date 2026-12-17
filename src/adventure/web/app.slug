@@ -1,0 +1,77 @@
+val sqlite = import("slug.db.sqlite")
+val http = import("slug.net.http")
+val {map} = import("slug.std")
+val assets = import("adventure.web.assets")
+val view = import("adventure.web.view")
+
+/**
+ * HTTP routes. `handler` closes over an open database and returns an
+ * ordinary request handler, so tests can call it with a hand-built request.
+ */
+export val dataMode:str = "No data sources connected"
+
+val securityHeaders:map<str, str> = {
+    "x-content-type-options": "nosniff",
+    "referrer-policy": "same-origin",
+    "content-security-policy": "default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+}
+
+val html = fn(status:num, body:str):http.Answer {
+    {status: status, headers: securityHeaders + {"content-type": "text/html; charset=utf-8"}, body: body}
+}
+
+val count = fn(db:sqlite.Database, table:str):num {
+    val rows = sqlite.query(db, "SELECT count(*) AS n FROM $table") as list<{n: num}>
+    rows[0].n
+}
+
+val comingSoon:list<{key: str, path: str, title: str, message: str}> = [
+    {key: "guilds", path: "/guilds", title: "Guild Hall", message: "The directory of guilds is still being mapped."},
+    {key: "projects", path: "/projects", title: "Projects", message: "The project directory is still being mapped."},
+    {key: "quests", path: "/quests", title: "Quest Board", message: "Quests will appear here once projects report their engineering state."},
+    {key: "trading-post", path: "/trading-post", title: "Trading Post", message: "The Trading Post is not open for business yet."},
+    {key: "expeditions", path: "/expeditions", title: "Expeditions", message: "No expeditions have been launched."},
+    {key: "hall-of-fame", path: "/hall-of-fame", title: "Hall of Fame", message: "The Hall of Fame awaits its first champion."},
+    {key: "me", path: "/me", title: "Trophy Cabinet", message: "Your honours will be displayed here."},
+    {key: "admin", path: "/admin", title: "Game Master's Office", message: "Administration is not available yet."}
+]
+
+val staticFile = fn(request:http.Request):http.Response {
+    val name = request.params.rest
+    val file = if (name == nil) { nil } else { assets.static[name as str] }
+    match file {
+        nil => {status: 404, headers: {"content-type": "text/plain; charset=utf-8"}, body: "Not found"}
+        content => {
+            status: 200,
+            headers: securityHeaders + {
+                "content-type": http.mediaType(name as str),
+                "cache-control": "no-cache"
+            },
+            body: content
+        }
+    }
+}
+
+val notFound = fn(request:http.Request):http.Response {
+    html(404, view.messagePage("", "Lost in the woods", "Page not found",
+        "That path is not on the map. Head back to Headquarters and pick up the trail.", dataMode))
+}
+
+export val handler = fn(db:sqlite.Database):http.Handler {
+    val comingSoonRoutes = comingSoon /> map(fn(p:{key: str, path: str, title: str, message: str}):http.Route {
+        ["GET", p.path, fn(request:http.Request):http.Response {
+            html(200, view.messagePage(p.key, "Coming soon", p.title, p.message, dataMode))
+        }]
+    })
+    http.router([
+        ["GET", "/", fn(request:http.Request):http.Response {
+            html(200, view.homePage({
+                guilds: count(db, "guild"), projects: count(db, "project"),
+                observations: count(db, "observation")
+            }, dataMode))
+        }],
+        ["GET", "/static/*rest", staticFile]
+    ] + comingSoonRoutes + [
+        ["GET", "/*rest", notFound]
+    ])
+}

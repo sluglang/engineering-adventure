@@ -1,0 +1,57 @@
+val mustache = import("slug.text.mustache")
+val {map} = import("slug.std")
+val assets = import("adventure.web.assets")
+
+/**
+ * Page rendering: a content template inside the application shell.
+ */
+type NavItem = {key: str, href: str, label: str, icon: str}
+
+export val primaryNav:list<NavItem> = [
+    {key: "home", href: "/", label: "Adventure", icon: "compass"},
+    {key: "guilds", href: "/guilds", label: "Guild Hall", icon: "shield"},
+    {key: "projects", href: "/projects", label: "Projects", icon: "cube"},
+    {key: "quests", href: "/quests", label: "Quest Board", icon: "clipboard"},
+    {key: "trading-post", href: "/trading-post", label: "Trading Post", icon: "store"},
+    {key: "expeditions", href: "/expeditions", label: "Expeditions", icon: "flag"},
+    {key: "hall-of-fame", href: "/hall-of-fame", label: "Hall of Fame", icon: "medal"}
+]
+
+export val utilityNav:list<NavItem> = [
+    {key: "me", href: "/me", label: "Trophy Cabinet", icon: "trophy"},
+    {key: "admin", href: "/admin", label: "Game Master's Office", icon: "tune"}
+]
+
+val layout = mustache.parse(assets.layoutTemplate)
+val home = mustache.parse(assets.homeTemplate)
+val placeholder = mustache.parse(assets.placeholderTemplate)
+
+val withCurrent = fn(items:list<NavItem>, key:str):list<{href: str, label: str, icon: str, current: bool}> {
+    items /> map(fn(i:NavItem):{href: str, label: str, icon: str, current: bool} {
+        {href: i.href, label: i.label, icon: i.icon, current: i.key == key}
+    })
+}
+
+val shell = fn(title:str, navKey:str, dataMode:str, content:str):str {
+    mustache.render(layout, {
+        title: title, dataMode: dataMode, content: content,
+        nav: withCurrent(primaryNav, navKey),
+        utility: withCurrent(utilityNav, navKey)
+    })
+}
+
+export type HomeData = {guilds: num, projects: num, observations: num}
+
+/**
+ * Adventure Headquarters.
+ */
+export val homePage = fn(data:HomeData, dataMode:str):str {
+    shell("Adventure Headquarters", "home", dataMode, mustache.render(home, {guilds: data.guilds, projects: data.projects, observations: data.observations, dataMode: dataMode}))
+}
+
+/**
+ * A page for an area that is planned but not built yet, or an error page.
+ */
+export val messagePage = fn(navKey:str, eyebrow:str, title:str, message:str, dataMode:str):str {
+    shell(title, navKey, dataMode, mustache.render(placeholder, {eyebrow: eyebrow, title: title, message: message}))
+}

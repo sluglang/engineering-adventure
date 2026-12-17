@@ -31,12 +31,19 @@ failures before changing the environment.
   - `src/adventure/intelligence/observation.slug`: normalized observations;
     content-hash ids make ingestion idempotent; `real` and `simulated`
     origins are kept apart.
+  - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
+    (shell, nav, page rendering), `app.slug` (routes, security headers).
+  - `assets/`: `css/app.css` (hand-written design tokens and components),
+    `js/app.js` (theme and mobile menu), `icons.svg` (sprite),
+    `templates/*.mustache`.
   Planned components follow brief section 18.1: collectors, engineering
   intelligence, opportunity engine, game engine, presentation, simulator.
 - Run command: `/Users/evan/bin/slug/bin/slug src/main.slug`
 - Test command: `/Users/evan/bin/slug/bin/slug tests/all.slug`
-- Required configuration and sample values: `adventure.db` (database path,
-  default `adventure.db`; SQLite does not create directories).
+- Required configuration and sample values (`slug.toml`): `adventure.db`
+  (database path; SQLite does not create directories), `adventure.host`
+  (`127.0.0.1`), `adventure.port` (`8080`). Use `--adventure.port=...`.
+  Ctrl-C or SIGTERM stops the server cleanly.
 
 Findings from the Milestone 1 probe:
 
@@ -44,6 +51,9 @@ Findings from the Milestone 1 probe:
   a Mustache template.
 - SQL rows need `as list<{...}>` to become typed records.
 - `slug pack` needs `name` and `version` in `project.toml`.
+- A string search helper is missing; tests use `slug.bytes.find` on
+  `toBytes` of both strings.
+- Annotate handler parameters as `http.Handler`/`http.Request`, not bare `fn`.
 - Doc blocks (`/** */`) need a `*` at the start of every non-empty line;
   the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.

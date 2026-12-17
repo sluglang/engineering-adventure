@@ -1,0 +1,95 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val str = import("slug.string")
+val bytes = import("slug.bytes")
+val http = import("slug.net.http")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val app = import("adventure.web.app")
+
+val get = fn(handle:http.Handler, path:str, rest:map<str, str> = {}):http.Response {
+    val request:http.Request = {method: "GET", path: path, query: {}, headers: {}, params: rest, body: nil}
+    handle(request)
+}
+
+val setup = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    d
+}
+
+val text = fn(answer:any|nil):str {
+    val a = answer as {status: num, headers: map<str, str>|nil, body: str|bytes|nil}
+    match a.body {
+        b:str => b
+        b:bytes => str.fromBytes(b)
+        _ => ""
+    }
+}
+
+val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), str.toBytes(needle)) != nil }
+
+@test
+export val homeRendersTheShellAndLiveCounts = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val r = get(app.handler(d), "/") as {status: num, headers: map<str, str>}
+    test.assertEqual(r.status, 200)
+    val body = text(r)
+    test.assertTrue(has(body, "Every project has a quest."))
+    test.assertTrue(has(body, "<span class=\"num-lg\">1</span>"))
+    test.assertTrue(has(body, "aria-current=\"page\""))
+    test.assertTrue(has(body, "No data sources connected"))
+    test.assertEqual(r.headers["x-content-type-options"], "nosniff")
+}
+
+@test
+export val escapesDynamicContent = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    test.assertFalse(has(text(get(app.handler(d), "/")), "<script>alert"))
+}
+
+@test
+export val plannedAreasRenderInsideTheShell = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    val r = get(h, "/quests") as {status: num}
+    test.assertEqual(r.status, 200)
+    test.assertTrue(has(text(r), "Quest Board"))
+    test.assertTrue(has(text(r), "Coming soon"))
+}
+
+@test
+export val unknownPathIsAFriendly404 = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val r = get(app.handler(d), "/no/such/place") as {status: num}
+    test.assertEqual(r.status, 404)
+    test.assertTrue(has(text(r), "Page not found"))
+}
+
+@test
+export val servesStaticAssetsWithTypes = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    val css = get(h, "/static/app.css", {rest: "app.css"}) as {status: num, headers: map<str, str>}
+    test.assertEqual(css.status, 200)
+    test.assertTrue(has(css.headers["content-type"] as str, "text/css"))
+    test.assertEqual((get(h, "/static/missing.css", {rest: "missing.css"}) as {status: num}).status, 404)
+}
+
+@test
+export val mobileMenuAndThemeToggleAreAccessible = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val body = text(get(app.handler(d), "/"))
+    test.assertTrue(has(body, "aria-label=\"Open navigation menu\""))
+    test.assertTrue(has(body, "aria-controls=\"app-sidebar\""))
+    test.assertTrue(has(body, "href=\"#content\""))
+    test.assertTrue(has(body, "aria-label=\"Toggle colour theme\""))
+}

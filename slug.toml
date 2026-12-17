@@ -1,3 +1,5 @@
-# Configuration for this program. Override with --adventure.db=... or SLUG__...
+# Configuration for this program. Override with --adventure.port=... or SLUG__...
 [adventure]
 db = "adventure.db"
+host = "127.0.0.1"
+port = 8080

@@ -1,0 +1,26 @@
+      <section class="hero" aria-labelledby="hero-title">
+        <span class="pill"><span class="dot unknown" aria-hidden="true"></span>{{dataMode}}</span>
+        <h1 id="hero-title" class="display">Every project has a quest.</h1>
+        <p>Engineering Adventure turns real engineering improvements into quests, rewards and recognition. Quests appear on their own as soon as projects report in.</p>
+        <div class="actions">
+          <a class="btn primary" href="/quests">Discover Quests</a>
+          <a class="btn secondary" href="/guilds">Inspect Guild Hall</a>
+        </div>
+      </section>
+
+      <section aria-label="The realm at a glance" class="stats">
+        <div class="card stat"><span class="eyebrow muted">Guilds</span><span class="num-lg">{{guilds}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Projects</span><span class="num-lg">{{projects}}</span></div>
+        <div class="card stat"><span class="eyebrow muted">Observations</span><span class="num-lg">{{observations}}</span></div>
+      </section>
+
+      <div class="grid-2">
+        <section class="card empty" aria-labelledby="next-title">
+          <h2 id="next-title" class="headline-sm">What can we accomplish next?</h2>
+          <p class="muted">No quests have been discovered yet. Quests are found automatically by comparing each project's engineering state with the approved technology targets, so there is nothing to report or accept by hand.</p>
+        </section>
+        <section class="card empty" aria-labelledby="done-title">
+          <h2 id="done-title" class="headline-sm">What have we accomplished recently?</h2>
+          <p class="muted">Completed improvements will be celebrated here.</p>
+        </section>
+      </div>
