@@ -1,0 +1,24 @@
+val sqlite = import("slug.db.sqlite")
+
+/**
+ * Runs `work` as one all-or-nothing unit that can be nested. It uses a
+ * SAVEPOINT, which starts a transaction when none is open and joins the
+ * enclosing one when there is, so a failure undoes exactly this unit and a
+ * caller can wrap several units in a larger one. (`slug.db.sqlite.transaction`
+ * issues BEGIN, which SQLite refuses inside a transaction.)
+ *
+ * The work must not wait on other tasks: tasks are cooperative, so work that
+ * never parks cannot be interleaved with another task's use of the same
+ * connection.
+ */
+export val atomically = fn<T>(db:sqlite.Database, work:fn<T, sqlite.Database>):T {
+    sqlite.exec(db, "SAVEPOINT adventure_unit")
+    defer onerror(error) {
+        sqlite.exec(db, "ROLLBACK TO adventure_unit")
+        sqlite.exec(db, "RELEASE adventure_unit")
+        throw error
+    }
+    val result = work(db)
+    sqlite.exec(db, "RELEASE adventure_unit")
+    result
+}

@@ -1,6 +1,6 @@
 val string = import("slug.string")
 val sqlite = import("slug.db.sqlite")
-val tx = import("slug.db.sqlite.transaction")
+val atomic = import("adventure.persistence.atomic")
 val json = import("slug.fmt.json")
 val hash = import("slug.crypto.hash")
 val {map, filter, reduce, find, contains} = import("slug.std")
@@ -175,7 +175,7 @@ val evidenceIds = fn(conditions:list<Condition>):list<str> {
 val complete = fn(db:sqlite.Database, q:engine.Opportunity, conditions:list<Condition>, now:num):bool {
     val occurredAt = latestAt(conditions)
     val eventId = hash.hex(hash.sha256Of("completed:${q.id}"))
-    tx.transaction(db, fn(d:sqlite.Database):bool {
+    atomic.atomically(db, fn(d:sqlite.Database):bool {
         val recorded = sqlite.exec(d, "INSERT OR IGNORE INTO engineering_event (id, opportunity_id, project_id, kind, occurred_at, evidence) VALUES (?, ?, ?, 'completed', ?, ?)",
             eventId, q.id, q.projectId, occurredAt, json.stringify(evidenceIds(conditions)))
         if (recorded == 0) { false } else {

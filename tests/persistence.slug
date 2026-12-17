@@ -108,3 +108,59 @@ export val configuredModeAndPathDefaults = fn() {
     test.assertEqual(db.configuredPath("live"), "adventure.db")
     test.assertEqual(db.configuredPath("demo"), "adventure-demo.db")
 }
+
+val atomic = import("adventure.persistence.atomic")
+
+val count = fn(d:sqlite.Database):num {
+    (sqlite.query(d, "SELECT count(*) AS n FROM app_meta") as list<{n: num}>)[0].n
+}
+
+@test
+export val atomicWorkCommitsOnSuccessAndRollsBackOnFailure = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    atomic.atomically(d, fn(x:sqlite.Database):nil { sqlite.exec(x, "INSERT INTO app_meta (key, value) VALUES ('a', '1')"); nil })
+    test.assertEqual(count(d), 1)
+    test.assertThrows(fn() {
+        atomic.atomically(d, fn(x:sqlite.Database):nil {
+            sqlite.exec(x, "INSERT INTO app_meta (key, value) VALUES ('b', '2')")
+            throw {type: "boom", msg: "undo"}
+        })
+    }, "boom")
+    test.assertEqual(count(d), 1)
+}
+
+@test
+export val atomicUnitsNestAndAnInnerFailureLeavesTheOuterWorkIntact = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    atomic.atomically(d, fn(x:sqlite.Database):nil {
+        sqlite.exec(x, "INSERT INTO app_meta (key, value) VALUES ('outer', '1')")
+        val attempt = fn():bool {
+            defer onerror(e) { return true }
+            atomic.atomically(x, fn(y:sqlite.Database):bool {
+                sqlite.exec(y, "INSERT INTO app_meta (key, value) VALUES ('inner', '1')")
+                throw {type: "boom", msg: "inner"}
+            })
+        }
+        test.assertTrue(attempt())
+        nil
+    })
+    test.assertEqual(sqlite.query(d, "SELECT key FROM app_meta ORDER BY key"), [{key: "outer"}])
+}
+
+@test
+export val anOuterFailureUndoesInnerUnitsToo = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    test.assertThrows(fn() {
+        atomic.atomically(d, fn(x:sqlite.Database):nil {
+            atomic.atomically(x, fn(y:sqlite.Database):nil { sqlite.exec(y, "INSERT INTO app_meta (key, value) VALUES ('inner', '1')"); nil })
+            throw {type: "boom", msg: "outer"}
+        })
+    }, "boom")
+    test.assertEqual(count(d), 0)
+}

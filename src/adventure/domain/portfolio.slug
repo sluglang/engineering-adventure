@@ -1,5 +1,5 @@
 val sqlite = import("slug.db.sqlite")
-val tx = import("slug.db.sqlite.transaction")
+val atomic = import("adventure.persistence.atomic")
 val {map} = import("slug.std")
 
 /**
@@ -51,7 +51,7 @@ export val listGuilds = fn(db:sqlite.Database):list<Guild> {
  */
 export val createProject = fn(db:sqlite.Database, id:str, name:str, guildId:str, now:num, description:str|nil = nil):Project {
     if (findGuild(db, guildId) == nil) { domainError("unknown guild: $guildId") }
-    tx.transaction(db, fn(d:sqlite.Database):Project {
+    atomic.atomically(db, fn(d:sqlite.Database):Project {
         sqlite.exec(d, "INSERT INTO project (id, name, description, created_at) VALUES (?, ?, ?, ?)", id, name, description, now)
         sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES (?, ?, ?)", id, guildId, now)
         {id: id, name: name, description: description, createdAt: now}
@@ -118,7 +118,7 @@ export val transferProject = fn(db:sqlite.Database, projectId:str, toGuildId:str
     if (owner == nil) { domainError("unknown project: $projectId") }
     if (findGuild(db, toGuildId) == nil) { domainError("unknown guild: $toGuildId") }
     if (owner == toGuildId) { domainError("project $projectId is already owned by $toGuildId") }
-    tx.transaction(db, fn(d:sqlite.Database):Ownership {
+    atomic.atomically(db, fn(d:sqlite.Database):Ownership {
         val closed = sqlite.exec(d, "UPDATE project_ownership SET to_at = ? WHERE project_id = ? AND to_at IS NULL AND from_at <= ?", now, projectId, now)
         if (closed != 1) { domainError("transfer time $now predates the current ownership of $projectId") }
         sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES (?, ?, ?)", projectId, toGuildId, now)
