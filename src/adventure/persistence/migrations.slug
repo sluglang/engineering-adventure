@@ -30,5 +30,13 @@ export val all:list<Migration> = [
             "CREATE TABLE observation (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), collector TEXT NOT NULL, kind TEXT NOT NULL, origin TEXT NOT NULL CHECK (origin IN ('real', 'simulated')), observed_at INTEGER NOT NULL, collected_at INTEGER NOT NULL, revision TEXT, complete INTEGER NOT NULL CHECK (complete IN (0, 1)), payload TEXT NOT NULL, CHECK (observed_at <= collected_at))",
             "CREATE INDEX observation_lookup ON observation (project_id, kind, origin, observed_at)"
         ]
+    },
+    {
+        version: 4,
+        name: "collection-runs",
+        statements: [
+            "CREATE TABLE collection_run (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES project(id), collector TEXT NOT NULL, kind TEXT NOT NULL, origin TEXT NOT NULL CHECK (origin IN ('real', 'simulated')), started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'failed')), error TEXT, CHECK (started_at <= finished_at), CHECK ((outcome = 'failed') = (error IS NOT NULL)))",
+            "CREATE INDEX collection_run_lookup ON collection_run (project_id, kind, origin, finished_at)"
+        ]
     }
 ]

@@ -1,0 +1,92 @@
+val sqlite = import("slug.db.sqlite")
+val {map, contains} = import("slug.std")
+val observation = import("adventure.intelligence.observation")
+
+/**
+ * Records of collection attempts. A collector reports every attempt here,
+ * whether or not it produced an observation, so a failure is visible and is
+ * never mistaken for "nothing to report". A failed run never removes or
+ * alters stored observations: the last successfully observed state survives.
+ */
+export type Outcome = {succeeded: bool, error: str|nil}
+
+export type Run = {
+    id: num, projectId: str, collector: str, kind: str, origin: str,
+    startedAt: num, finishedAt: num, succeeded: bool, error: str|nil
+}
+
+/**
+ * Error text is untrusted collector output and may echo request details, so
+ * it is stored truncated. Collectors must not put credentials in errors.
+ */
+export val maxErrorLength:num = 500
+
+val invalid = fn(msg:str):never { throw {type: "collection", msg: msg} }
+
+val clip = fn(text:str):str {
+    if (len(text) > maxErrorLength) { text[0:maxErrorLength] } else { text }
+}
+
+export val recordSuccess = fn(db:sqlite.Database, projectId:str, collector:str, kind:str, origin:str, startedAt:num, finishedAt:num):nil {
+    insert(db, projectId, collector, kind, origin, startedAt, finishedAt, "succeeded", nil)
+}
+
+export val recordFailure = fn(db:sqlite.Database, projectId:str, collector:str, kind:str, origin:str, startedAt:num, finishedAt:num, error:str):nil {
+    insert(db, projectId, collector, kind, origin, startedAt, finishedAt, "failed", clip(if (len(error) == 0) { "unspecified failure" } else { error }))
+}
+
+val insert = fn(db:sqlite.Database, projectId:str, collector:str, kind:str, origin:str, startedAt:num, finishedAt:num, outcome:str, error:str|nil):nil {
+    if (!contains(observation.kinds, kind)) { invalid("unknown observation kind: $kind") }
+    if (!contains(observation.origins, origin)) { invalid("unknown origin: $origin") }
+    if (len(collector) == 0) { invalid("collector must not be empty") }
+    if (startedAt > finishedAt) { invalid("a run cannot finish before it starts") }
+    sqlite.exec(db,
+        "INSERT INTO collection_run (project_id, collector, kind, origin, started_at, finished_at, outcome, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        projectId, collector, kind, origin, startedAt, finishedAt, outcome, error)
+    nil
+}
+
+type Row = {
+    id: num, project_id: str, collector: str, kind: str, origin: str,
+    started_at: num, finished_at: num, outcome: str, error: str|nil
+}
+
+val toRun = fn(r:Row):Run {
+    {
+        id: r.id, projectId: r.project_id, collector: r.collector, kind: r.kind,
+        origin: r.origin, startedAt: r.started_at, finishedAt: r.finished_at,
+        succeeded: r.outcome == "succeeded", error: r.error
+    }
+}
+
+val columns = "id, project_id, collector, kind, origin, started_at, finished_at, outcome, error"
+
+/**
+ * The most recent run for a project, kind and origin, or nil if none.
+ */
+export val lastRun = fn(db:sqlite.Database, projectId:str, kind:str, origin:str):Run|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM collection_run WHERE project_id = ? AND kind = ? AND origin = ? ORDER BY finished_at DESC, id DESC LIMIT 1", projectId, kind, origin) as list<Row>
+    match rows {
+        [r, ..._] => toRun(r)
+        _ => nil
+    }
+}
+
+/**
+ * The most recent run that succeeded, or nil.
+ */
+export val lastSuccess = fn(db:sqlite.Database, projectId:str, kind:str, origin:str):Run|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM collection_run WHERE project_id = ? AND kind = ? AND origin = ? AND outcome = 'succeeded' ORDER BY finished_at DESC, id DESC LIMIT 1", projectId, kind, origin) as list<Row>
+    match rows {
+        [r, ..._] => toRun(r)
+        _ => nil
+    }
+}
+
+/**
+ * Every run for a project, newest first, for collection diagnostics.
+ */
+export val runs = fn(db:sqlite.Database, projectId:str, origin:str):list<Run> {
+    val rows = sqlite.query(db, "SELECT $columns FROM collection_run WHERE project_id = ? AND origin = ? ORDER BY finished_at DESC, id DESC", projectId, origin) as list<Row>
+    rows /> map(toRun)
+}

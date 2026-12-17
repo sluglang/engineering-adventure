@@ -1,0 +1,71 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val c = import("adventure.intelligence.collection")
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    d
+}
+
+@test
+export val recordsSuccessAndFailure = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    c.recordSuccess(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 100, 110)
+    c.recordFailure(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 200, 205, "HTTP 503")
+    val last = c.lastRun(d, "p1", "static_analysis_finding", "simulated") as c.Run
+    test.assertFalse(last.succeeded)
+    test.assertEqual(last.error, "HTTP 503")
+    val good = c.lastSuccess(d, "p1", "static_analysis_finding", "simulated") as c.Run
+    test.assertTrue(good.succeeded)
+    test.assertEqual(good.finishedAt, 110)
+    test.assertEqual(len(c.runs(d, "p1", "simulated")), 2)
+}
+
+@test
+export val nothingRecordedGivesNil = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual(c.lastRun(d, "p1", "jvm_version", "simulated"), nil)
+    test.assertEqual(c.lastSuccess(d, "p1", "jvm_version", "simulated"), nil)
+}
+
+@test
+export val originsAreIsolated = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    c.recordFailure(d, "p1", "sonar", "quality_gate", "real", 1, 2, "boom")
+    test.assertEqual(c.lastRun(d, "p1", "quality_gate", "simulated"), nil)
+}
+
+@test
+export val longErrorsAreTruncated = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    c.recordFailure(d, "p1", "sonar", "quality_gate", "real", 1, 2, "x" * 2000)
+    test.assertEqual(len((c.lastRun(d, "p1", "quality_gate", "real") as c.Run).error as str), c.maxErrorLength)
+}
+
+@test
+export val emptyErrorGetsAPlaceholder = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    c.recordFailure(d, "p1", "sonar", "quality_gate", "real", 1, 2, "")
+    test.assertEqual((c.lastRun(d, "p1", "quality_gate", "real") as c.Run).error, "unspecified failure")
+}
+
+@test
+export val rejectsInvalidRuns = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { c.recordSuccess(d, "p1", "s", "weather", "real", 1, 2) }, "collection")
+    test.assertThrows(fn() { c.recordSuccess(d, "p1", "s", "jvm_version", "imagined", 1, 2) }, "collection")
+    test.assertThrows(fn() { c.recordSuccess(d, "p1", "", "jvm_version", "real", 1, 2) }, "collection")
+    test.assertThrows(fn() { c.recordSuccess(d, "p1", "s", "jvm_version", "real", 5, 2) }, "collection")
+    test.assertThrows(fn() { c.recordSuccess(d, "missing", "s", "jvm_version", "real", 1, 2) })
+}
