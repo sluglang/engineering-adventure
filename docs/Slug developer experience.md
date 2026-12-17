@@ -65,16 +65,19 @@ the strings-and-bytes page. An `assetText(name)` convenience would remove a
 whole class of boilerplate for template-heavy apps (the common case for the
 HTTP + Mustache stack).
 
-### 5. Typed SQL rows need a cast at every call site; generics can't help
-`query(...) as list<{id: str, ...}>` works and is checked, but `as` can't take
-a type parameter (documented, `uncheckable_conversion`), so a generic
-`queryAs<T>` helper is impossible and every query repeats its row type twice
-(once in the cast, once again in the mapper's parameter annotation). That
-duplication is the largest source of noise in our data-access code.
-**Suggestion:** a row-mapping helper in `slug-db-sqlite` (e.g.
-`query<T>(db, sql, ...params)` checked against an inferred `T`), as
-`statement.query<T>` already hints at; or allow `as` against a type alias
-passed as a value.
+### 5. Typed SQL rows: corrected after talking to the Slug team
+**Original note (partly wrong):** I wrote that every query repeats its row type
+twice (once in the `as` cast, once on the `map` callback parameter) and that a
+generic `queryAs<T>` is impossible. The Slug team pointed out that on 0.10.0
+the idiom is simply `type Row = {...}` plus `as list<Row>`, and the `map`
+callback needs **no** parameter annotation (its type comes from the list).
+Verified here: `rows /> map(fn(r) { r.version })` compiles and runs, and
+`fn(r:Row):T` helpers keep named conversions tidy.
+**What remains true:** the row type is still written by hand per query shape
+(there is no schema-derived typing), and the idiom is not in the sqlite
+README, where I looked first. **Suggestion:** document `type Row` +
+`as list<Row>` + unannotated `map` in the `slug-db-sqlite` README example.
+My original duplication came from not knowing this, not from a language limit.
 
 ### 6. Names that are not in scope fail late and generically
 Using `range` without importing it from `slug.std` gives

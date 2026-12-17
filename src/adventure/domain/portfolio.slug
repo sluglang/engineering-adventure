@@ -14,6 +14,18 @@ export type Guild = {id: str, name: str, description: str|nil, motto: str|nil, c
 export type Project = {id: str, name: str, description: str|nil, createdAt: num}
 export type Ownership = {projectId: str, guildId: str, from: num, to: num|nil}
 
+type GuildRow = {id: str, name: str, description: str|nil, motto: str|nil, created_at: num}
+type ProjectRow = {id: str, name: str, description: str|nil, created_at: num}
+type OwnershipRow = {project_id: str, guild_id: str, from_at: num, to_at: num|nil}
+
+val toGuild = fn(r:GuildRow):Guild {
+    {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at}
+}
+
+val toProject = fn(r:ProjectRow):Project {
+    {id: r.id, name: r.name, description: r.description, createdAt: r.created_at}
+}
+
 val domainError = fn(msg:str):never { throw {type: "domain", msg: msg} }
 
 export val createGuild = fn(db:sqlite.Database, id:str, name:str, now:num, description:str|nil = nil, motto:str|nil = nil):Guild {
@@ -22,18 +34,16 @@ export val createGuild = fn(db:sqlite.Database, id:str, name:str, now:num, descr
 }
 
 export val findGuild = fn(db:sqlite.Database, id:str):Guild|nil {
-    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild WHERE id = ?", id) as list<{id: str, name: str, description: str|nil, motto: str|nil, created_at: num}>
+    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild WHERE id = ?", id) as list<GuildRow>
     match rows {
-        [r, ..._] => {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at}
+        [r, ..._] => toGuild(r)
         _ => nil
     }
 }
 
 export val listGuilds = fn(db:sqlite.Database):list<Guild> {
-    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild ORDER BY name") as list<{id: str, name: str, description: str|nil, motto: str|nil, created_at: num}>
-    rows /> map(fn(r:{id: str, name: str, description: str|nil, motto: str|nil, created_at: num}):Guild {
-        {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at}
-    })
+    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild ORDER BY name") as list<GuildRow>
+    rows /> map(toGuild)
 }
 
 /**
@@ -49,9 +59,9 @@ export val createProject = fn(db:sqlite.Database, id:str, name:str, guildId:str,
 }
 
 export val findProject = fn(db:sqlite.Database, id:str):Project|nil {
-    val rows = sqlite.query(db, "SELECT id, name, description, created_at FROM project WHERE id = ?", id) as list<{id: str, name: str, description: str|nil, created_at: num}>
+    val rows = sqlite.query(db, "SELECT id, name, description, created_at FROM project WHERE id = ?", id) as list<ProjectRow>
     match rows {
-        [r, ..._] => {id: r.id, name: r.name, description: r.description, createdAt: r.created_at}
+        [r, ..._] => toProject(r)
         _ => nil
     }
 }
@@ -83,8 +93,8 @@ export val ownerAt = fn(db:sqlite.Database, projectId:str, at:num):str|nil {
  * Ownership intervals, oldest first.
  */
 export val ownershipHistory = fn(db:sqlite.Database, projectId:str):list<Ownership> {
-    val rows = sqlite.query(db, "SELECT project_id, guild_id, from_at, to_at FROM project_ownership WHERE project_id = ? ORDER BY from_at, id", projectId) as list<{project_id: str, guild_id: str, from_at: num, to_at: num|nil}>
-    rows /> map(fn(r:{project_id: str, guild_id: str, from_at: num, to_at: num|nil}):Ownership {
+    val rows = sqlite.query(db, "SELECT project_id, guild_id, from_at, to_at FROM project_ownership WHERE project_id = ? ORDER BY from_at, id", projectId) as list<OwnershipRow>
+    rows /> map(fn(r):Ownership {
         {projectId: r.project_id, guildId: r.guild_id, from: r.from_at, to: r.to_at}
     })
 }
@@ -93,10 +103,8 @@ export val ownershipHistory = fn(db:sqlite.Database, projectId:str):list<Ownersh
  * Projects the guild owns now, by name.
  */
 export val projectsOf = fn(db:sqlite.Database, guildId:str):list<Project> {
-    val rows = sqlite.query(db, "SELECT p.id, p.name, p.description, p.created_at FROM project p JOIN project_ownership o ON o.project_id = p.id WHERE o.guild_id = ? AND o.to_at IS NULL ORDER BY p.name", guildId) as list<{id: str, name: str, description: str|nil, created_at: num}>
-    rows /> map(fn(r:{id: str, name: str, description: str|nil, created_at: num}):Project {
-        {id: r.id, name: r.name, description: r.description, createdAt: r.created_at}
-    })
+    val rows = sqlite.query(db, "SELECT p.id, p.name, p.description, p.created_at FROM project p JOIN project_ownership o ON o.project_id = p.id WHERE o.guild_id = ? AND o.to_at IS NULL ORDER BY p.name", guildId) as list<ProjectRow>
+    rows /> map(toProject)
 }
 
 /**

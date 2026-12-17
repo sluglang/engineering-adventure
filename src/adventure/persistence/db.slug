@@ -3,6 +3,8 @@ val tx = import("slug.db.sqlite.transaction")
 val {each, map, filter, range} = import("slug.std")
 val migrations = import("adventure.persistence.migrations")
 
+type VersionRow = {version: num}
+
 /**
  * Opens (creating if needed) the database at `path` with foreign keys
  * enforced and write-ahead logging, which suits a single writer with readers.
@@ -35,8 +37,8 @@ export val validSequence = fn(list:list<migrations.Migration>):bool {
  */
 export val appliedVersions = fn(db:sqlite.Database):list<num> {
     sqlite.exec(db, "CREATE TABLE IF NOT EXISTS schema_migration (version INTEGER PRIMARY KEY, name TEXT NOT NULL)")
-    val rows = sqlite.query(db, "SELECT version FROM schema_migration ORDER BY version") as list<{version: num}>
-    rows /> map(fn(r:{version: num}):num { r.version })
+    val rows = sqlite.query(db, "SELECT version FROM schema_migration ORDER BY version") as list<VersionRow>
+    rows /> map(fn(r) { r.version })
 }
 
 /**
