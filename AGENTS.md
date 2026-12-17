@@ -81,7 +81,9 @@ failures before changing the environment.
 - Test command: `/Users/evan/bin/slug/bin/slug tests/all.slug`
 - Required configuration and sample values (`slug.toml`): `adventure.db`
   (database path; SQLite does not create directories), `adventure.host`
-  (`127.0.0.1`), `adventure.port` (`8080`), `simulator.live_seconds` (demo: real
+  (`127.0.0.1`), `adventure.port` (`8080`), `adventure.game_master_key` (opens the
+  Office; set via `SLUG__adventure__game_master_key`, never commit),
+  `adventure.behind_https`, `simulator.live_seconds` (demo: real
   seconds per simulated tick, 0 = static), `adventure.mode` (`live` or
   `demo`; demo uses `adventure.demo_db` and the `[simulator]` seed). Use `--adventure.port=...`.
   Ctrl-C or SIGTERM stops the server cleanly.

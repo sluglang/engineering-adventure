@@ -1,6 +1,6 @@
       {{{header}}}
       <section class="card"><h2 class="headline-sm">Recent awards</h2>
-        <p class="muted">A correction adds a new entry; nothing is ever edited. Use a negative number to remove XP.</p>
+        <p class="muted">A correction adds a new entry; nothing is ever edited. Use a negative number to remove XP; a positive one can only restore what was removed.</p>
         {{#hasEntries}}<div class="table-wrap"><table><thead><tr><th>#</th><th>Project</th><th>Quest</th><th class="num">XP now</th><th>Correct</th></tr></thead><tbody>
           {{#entries}}<tr><td>{{id}}</td><td>{{project}}</td><td>{{quest}}</td><td class="num">{{net}}</td><td><form class="filters" method="post" action="/admin/ledger/adjust"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="entry" value="{{id}}"><label>XP <input type="number" name="xp" required></label><label>Reason <input type="text" name="reason" required></label><button class="btn secondary" type="submit">Adjust</button></form></td></tr>{{/entries}}
         </tbody></table></div>{{/hasEntries}}

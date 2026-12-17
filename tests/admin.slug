@@ -144,11 +144,15 @@ export val awardsCanBeCorrectedButNeverBelowZero = fn() {
     ledger.appendAward(d, {eventId: "e1", projectId: "p1", guildId: "g1", opportunityId: "q1", rule: "dependency.minor", ruleVersion: 1, baseXp: 15, promoXp: 15, promotions: "[]", seasonId: nil, occurredAt: 100})
     val id = ledger.entries(d, "p1")[0].id
     test.assertThrows(fn() { ops.adjustAward(d, id, -31, "too much", by) }, "admin")
+    test.assertThrows(fn() { ops.adjustAward(d, id, 1, "extra", by) }, "admin")
     ops.adjustAward(d, id, -20, "bonus awarded in error", by)
     test.assertThrows(fn() { ops.adjustAward(d, id, -11, "again", by) }, "admin")
     test.assertEqual(ledger.lifetimeXp(d, "p1"), 10)
     test.assertThrows(fn() { ops.adjustAward(d, ledger.entries(d, "p1")[1].id, 5, "x", by) }, "admin")
-    test.assertEqual(actions(d), ["ledger.adjust"])
+    // A mistaken correction can be undone, up to what was paid.
+    ops.adjustAward(d, id, 20, "correction was wrong", by)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 30)
+    test.assertEqual(actions(d), ["ledger.adjust", "ledger.adjust"])
 }
 
 @test

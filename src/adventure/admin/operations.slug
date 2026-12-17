@@ -120,14 +120,17 @@ export val clearNotApplicable = fn(db:sqlite.Database, projectId:str, kind:str, 
 
 /**
  * Appends a correction to an award. The award and its corrections can never
- * total less than nothing.
+ * total less than nothing, nor more than the award itself paid: corrections
+ * take XP away (or restore what an earlier correction took), they never mint
+ * it.
  */
 export val adjustAward = fn(db:sqlite.Database, entryId:num, xp:num, reason:str, by:By):nil {
     atomic.atomically(db, fn(x:sqlite.Database):nil {
-        val rows = sqlite.query(x, "SELECT entry, project_id, (SELECT COALESCE(SUM(base_xp + promo_xp), 0) FROM xp_ledger l2 WHERE l2.id = l.id OR l2.corrects = l.id) AS net FROM xp_ledger l WHERE id = ?", entryId) as list<{entry: str, project_id: str, net: num}>
+        val rows = sqlite.query(x, "SELECT entry, project_id, base_xp + promo_xp AS paid, (SELECT COALESCE(SUM(base_xp + promo_xp), 0) FROM xp_ledger l2 WHERE l2.id = l.id OR l2.corrects = l.id) AS net FROM xp_ledger l WHERE id = ?", entryId) as list<{entry: str, project_id: str, paid: num, net: num}>
         if (len(rows) == 0) { invalid("no such ledger entry") }
         if (rows[0].entry != "award") { invalid("only an award can be corrected") }
         if (rows[0].net + xp < 0) { invalid("that would take the award below zero: it is worth ${rows[0].net} XP") }
+        if (rows[0].net + xp > rows[0].paid) { invalid("a correction cannot add XP beyond the ${rows[0].paid} the award paid") }
         ledger.adjust(x, entryId, xp, reason, by.actor, by.now)
         audit.record(x, by.actor, "ledger.adjust", "$entryId", {project: rows[0].project_id, xp: xp, reason: reason}, by.wall)
     })
