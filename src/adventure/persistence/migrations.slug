@@ -63,5 +63,19 @@ export val all:list<Migration> = [
             "UPDATE opportunity SET key = id",
             "CREATE INDEX opportunity_key ON opportunity (key, generation)"
         ]
+    },
+    {
+        version: 8,
+        name: "seasons-events-and-xp-ledger",
+        statements: [
+            "CREATE TABLE season (id TEXT PRIMARY KEY, name TEXT NOT NULL, theme TEXT, starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, closed INTEGER NOT NULL DEFAULT 0 CHECK (closed IN (0, 1)), CHECK (starts_at < ends_at))",
+            "CREATE TABLE opportunity_condition (opportunity_id TEXT NOT NULL REFERENCES opportunity(id), name TEXT NOT NULL, satisfied INTEGER NOT NULL CHECK (satisfied IN (0, 1)), evidence_observation_id TEXT REFERENCES observation(id), satisfied_at INTEGER, PRIMARY KEY (opportunity_id, name))",
+            "CREATE TABLE engineering_event (id TEXT PRIMARY KEY, opportunity_id TEXT NOT NULL REFERENCES opportunity(id), project_id TEXT NOT NULL REFERENCES project(id), kind TEXT NOT NULL CHECK (kind IN ('completed')), occurred_at INTEGER NOT NULL, evidence TEXT NOT NULL)",
+            "CREATE TABLE xp_ledger (id INTEGER PRIMARY KEY AUTOINCREMENT, entry TEXT NOT NULL CHECK (entry IN ('award', 'adjustment')), event_id TEXT UNIQUE REFERENCES engineering_event(id), project_id TEXT NOT NULL REFERENCES project(id), guild_id TEXT NOT NULL REFERENCES guild(id), opportunity_id TEXT REFERENCES opportunity(id), rule TEXT, rule_version INTEGER, base_xp INTEGER NOT NULL, promo_xp INTEGER NOT NULL DEFAULT 0, promotions TEXT NOT NULL DEFAULT '[]', season_id TEXT REFERENCES season(id), occurred_at INTEGER NOT NULL, corrects INTEGER REFERENCES xp_ledger(id), reason TEXT, recorded_by TEXT, CHECK ((entry = 'award') = (event_id IS NOT NULL)), CHECK (entry = 'award' OR (corrects IS NOT NULL AND reason IS NOT NULL AND recorded_by IS NOT NULL)))",
+            "CREATE INDEX xp_ledger_project ON xp_ledger (project_id, occurred_at)",
+            "CREATE INDEX xp_ledger_guild_season ON xp_ledger (guild_id, season_id)",
+            "CREATE TRIGGER xp_ledger_no_update BEFORE UPDATE ON xp_ledger BEGIN SELECT RAISE(ABORT, 'xp_ledger is append-only'); END",
+            "CREATE TRIGGER xp_ledger_no_delete BEFORE DELETE ON xp_ledger BEGIN SELECT RAISE(ABORT, 'xp_ledger is append-only'); END"
+        ]
     }
 ]

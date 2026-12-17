@@ -1,0 +1,64 @@
+val sqlite = import("slug.db.sqlite")
+val {map} = import("slug.std")
+
+/**
+ * Seasons: bounded competition periods created by a Game Master, never
+ * invented by the application. They must not overlap, and an award belongs to
+ * the season containing its event time. See
+ * docs/decisions/2026-12-16-seasons-and-simulated-time.md.
+ */
+export type Season = {id: str, name: str, theme: str|nil, startsAt: num, endsAt: num, closed: bool}
+
+type Row = {id: str, name: str, theme: str|nil, starts_at: num, ends_at: num, closed: num}
+
+val columns = "id, name, theme, starts_at, ends_at, closed"
+
+val toSeason = fn(r:Row):Season {
+    {id: r.id, name: r.name, theme: r.theme, startsAt: r.starts_at, endsAt: r.ends_at, closed: r.closed == 1}
+}
+
+val invalid = fn(msg:str):never { throw {type: "season", msg: msg} }
+
+/**
+ * Creates a season covering [startsAt, endsAt). Rejects an empty range and any
+ * overlap with an existing season.
+ */
+export val create = fn(db:sqlite.Database, id:str, name:str, startsAt:num, endsAt:num, theme:str|nil = nil):Season {
+    if (startsAt >= endsAt) { invalid("a season must end after it starts") }
+    val clash = sqlite.query(db, "SELECT id FROM season WHERE starts_at < ? AND ? < ends_at", endsAt, startsAt) as list<{id: str}>
+    if (len(clash) > 0) { invalid("overlaps season ${clash[0].id}") }
+    sqlite.exec(db, "INSERT INTO season (id, name, theme, starts_at, ends_at) VALUES (?, ?, ?, ?, ?)", id, name, theme, startsAt, endsAt)
+    {id: id, name: name, theme: theme, startsAt: startsAt, endsAt: endsAt, closed: false}
+}
+
+/**
+ * The season containing `time`, or nil: an event outside every season counts
+ * towards lifetime XP and no season.
+ */
+export val at = fn(db:sqlite.Database, time:num):Season|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM season WHERE starts_at <= ? AND ? < ends_at", time, time) as list<Row>
+    match rows {
+        [r, ..._] => toSeason(r)
+        _ => nil
+    }
+}
+
+export val find = fn(db:sqlite.Database, id:str):Season|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM season WHERE id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toSeason(r)
+        _ => nil
+    }
+}
+
+export val list = fn(db:sqlite.Database):list<Season> {
+    (sqlite.query(db, "SELECT $columns FROM season ORDER BY starts_at") as list<Row>) /> map(toSeason)
+}
+
+/**
+ * Marks a season closed. Its results are unchanged: closing only records that
+ * the competition is over.
+ */
+export val close = fn(db:sqlite.Database, id:str):bool {
+    sqlite.exec(db, "UPDATE season SET closed = 1 WHERE id = ?", id) == 1
+}

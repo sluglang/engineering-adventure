@@ -1,0 +1,106 @@
+val sqlite = import("slug.db.sqlite")
+val {map} = import("slug.std")
+
+/**
+ * The XP ledger: durable, append-only, one row per award or correction. Totals
+ * are always queries over it, never stored, so they cannot drift. Triggers in
+ * the schema reject any update or delete. See
+ * docs/decisions/2026-12-16-scoring-rules-and-reward-stacking.md.
+ *
+ * An award names the engineering event that earned it, and the event id is
+ * unique, so the same accomplishment can be awarded only once however many
+ * times it is processed. Each entry records the guild that owned the project at
+ * the event time, so a later ownership change never moves earlier XP.
+ */
+export type Entry = {
+    id: num, entry: str, eventId: str|nil, projectId: str, guildId: str,
+    opportunityId: str|nil, rule: str|nil, ruleVersion: num|nil,
+    baseXp: num, promoXp: num, seasonId: str|nil, occurredAt: num,
+    corrects: num|nil, reason: str|nil, recordedBy: str|nil
+}
+
+export type Award = {
+    eventId: str, projectId: str, guildId: str, opportunityId: str,
+    rule: str, ruleVersion: num, baseXp: num, seasonId: str|nil, occurredAt: num
+}
+
+type Row = {
+    id: num, entry: str, event_id: str|nil, project_id: str, guild_id: str,
+    opportunity_id: str|nil, rule: str|nil, rule_version: num|nil,
+    base_xp: num, promo_xp: num, season_id: str|nil, occurred_at: num,
+    corrects: num|nil, reason: str|nil, recorded_by: str|nil
+}
+
+val columns = "id, entry, event_id, project_id, guild_id, opportunity_id, rule, rule_version, base_xp, promo_xp, season_id, occurred_at, corrects, reason, recorded_by"
+
+val toEntry = fn(r:Row):Entry {
+    {
+        id: r.id, entry: r.entry, eventId: r.event_id, projectId: r.project_id, guildId: r.guild_id,
+        opportunityId: r.opportunity_id, rule: r.rule, ruleVersion: r.rule_version,
+        baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id, occurredAt: r.occurred_at,
+        corrects: r.corrects, reason: r.reason, recordedBy: r.recorded_by
+    }
+}
+
+val invalid = fn(msg:str):never { throw {type: "ledger", msg: msg} }
+
+/**
+ * Appends an award. Returns false, changing nothing, when the event has
+ * already been awarded.
+ */
+export val appendAward = fn(db:sqlite.Database, a:Award):bool {
+    if (a.baseXp <= 0) { invalid("an award must be positive; zero-value completions are not recorded") }
+    sqlite.exec(db,
+        "INSERT OR IGNORE INTO xp_ledger (entry, event_id, project_id, guild_id, opportunity_id, rule, rule_version, base_xp, season_id, occurred_at) VALUES ('award', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.eventId, a.projectId, a.guildId, a.opportunityId, a.rule, a.ruleVersion, a.baseXp, a.seasonId, a.occurredAt) == 1
+}
+
+/**
+ * Appends a correction to an earlier entry, with the same project, guild and
+ * season as the entry it corrects. `xp` is the signed amount to add (negative
+ * to remove XP). A reason and the administrator are required.
+ */
+export val adjust = fn(db:sqlite.Database, corrects:num, xp:num, reason:str, by:str, now:num):nil {
+    if (xp == 0) { invalid("an adjustment must change the total") }
+    if (len(reason) == 0 || len(by) == 0) { invalid("an adjustment needs a reason and an administrator") }
+    val rows = sqlite.query(db, "SELECT $columns FROM xp_ledger WHERE id = ?", corrects) as list<Row>
+    match rows {
+        [r, ..._] => {
+            sqlite.exec(db,
+                "INSERT INTO xp_ledger (entry, project_id, guild_id, opportunity_id, base_xp, season_id, occurred_at, corrects, reason, recorded_by) VALUES ('adjustment', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                r.project_id, r.guild_id, r.opportunity_id, xp, r.season_id, now, corrects, reason, by)
+            nil
+        }
+        _ => invalid("no ledger entry $corrects to correct")
+    }
+}
+
+val total = fn(db:sqlite.Database, where:str, ...params:any|nil):num {
+    val rows = sqlite.query(db, "SELECT COALESCE(SUM(base_xp + promo_xp), 0) AS xp FROM xp_ledger WHERE $where", ...params) as list<{xp: num}>
+    rows[0].xp
+}
+
+/**
+ * Lifetime XP: everything a project has ever earned, whoever owned it.
+ */
+export val lifetimeXp = fn(db:sqlite.Database, projectId:str):num { total(db, "project_id = ?", projectId) }
+
+export val seasonXpForProject = fn(db:sqlite.Database, projectId:str, seasonId:str):num {
+    total(db, "project_id = ? AND season_id = ?", projectId, seasonId)
+}
+
+/**
+ * A guild's season score: the XP earned while it owned the projects, which
+ * stays with the guild when a project later moves.
+ */
+export val guildSeasonXp = fn(db:sqlite.Database, guildId:str, seasonId:str):num {
+    total(db, "guild_id = ? AND season_id = ?", guildId, seasonId)
+}
+
+export val guildLifetimeXp = fn(db:sqlite.Database, guildId:str):num { total(db, "guild_id = ?", guildId) }
+
+export val organisationXp = fn(db:sqlite.Database):num { total(db, "1 = 1") }
+
+export val entries = fn(db:sqlite.Database, projectId:str):list<Entry> {
+    (sqlite.query(db, "SELECT $columns FROM xp_ledger WHERE project_id = ? ORDER BY id", projectId) as list<Row>) /> map(toEntry)
+}

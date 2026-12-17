@@ -1,0 +1,115 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val seasons = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+
+val day = 86400000
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    seasons.create(d, "s1", "Season I", 0, 30 * day)
+    d
+}
+
+// Ledger rows reference an opportunity and an event; give them real ones.
+val seed = fn(d:sqlite.Database, n:str, at:num) {
+    sqlite.exec(d, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at) VALUES (?, ?, 1, 'p1', 'dependency_upgrade', ?, 'minor', 'completed', 15, 'dependency.minor', 1, '1', '2', 0, 0)", "q$n", "q$n", "s$n")
+    sqlite.exec(d, "INSERT INTO engineering_event (id, opportunity_id, project_id, kind, occurred_at, evidence) VALUES (?, ?, 'p1', 'completed', ?, '[]')", "e$n", "q$n", at)
+}
+
+val award = fn(d:sqlite.Database, n:str, guild:str, xp:num, at:num, season:str|nil):bool {
+    seed(d, n, at)
+    ledger.appendAward(d, {eventId: "e$n", projectId: "p1", guildId: guild, opportunityId: "q$n", rule: "dependency.minor", ruleVersion: 1, baseXp: xp, seasonId: season, occurredAt: at})
+}
+
+@test
+export val seasonsMustNotOverlapAndAreFoundByTime = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual((seasons.at(d, 5 * day) as seasons.Season).id, "s1")
+    test.assertEqual(seasons.at(d, 30 * day), nil)
+    test.assertThrows(fn() { seasons.create(d, "s2", "Overlap", 29 * day, 40 * day) }, "season")
+    test.assertThrows(fn() { seasons.create(d, "s3", "Backwards", 50 * day, 40 * day) }, "season")
+    seasons.create(d, "s4", "Season II", 30 * day, 60 * day)
+    test.assertEqual((seasons.at(d, 30 * day) as seasons.Season).id, "s4")
+    test.assertTrue(seasons.close(d, "s1"))
+    test.assertTrue((seasons.find(d, "s1") as seasons.Season).closed)
+}
+
+@test
+export val awardsAreIdempotentPerEvent = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertTrue(award(d, "1", "g1", 15, day, "s1"))
+    test.assertFalse(ledger.appendAward(d, {eventId: "e1", projectId: "p1", guildId: "g1", opportunityId: "q1", rule: "dependency.minor", ruleVersion: 1, baseXp: 15, seasonId: "s1", occurredAt: day}))
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual(len(ledger.entries(d, "p1")), 1)
+}
+
+@test
+export val theLedgerIsAppendOnly = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    award(d, "1", "g1", 15, day, "s1")
+    test.assertThrows(fn() { sqlite.exec(d, "UPDATE xp_ledger SET base_xp = 9999") })
+    test.assertThrows(fn() { sqlite.exec(d, "DELETE FROM xp_ledger") })
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+}
+
+@test
+export val guildScoresStayWithTheGuildThatEarnedThem = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    award(d, "1", "g1", 15, day, "s1")
+    award(d, "2", "g2", 50, 2 * day, "s1")
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 65)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 15)
+    test.assertEqual(ledger.guildSeasonXp(d, "g2", "s1"), 50)
+    test.assertEqual(ledger.guildLifetimeXp(d, "g1"), 15)
+    test.assertEqual(ledger.organisationXp(d), 65)
+}
+
+@test
+export val eventsOutsideASeasonCountForLifetimeOnly = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    award(d, "1", "g1", 15, 40 * day, nil)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 0)
+}
+
+@test
+export val correctionsAreAuditableAdjustments = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    award(d, "1", "g1", 15, day, "s1")
+    val first = ledger.entries(d, "p1")[0]
+    ledger.adjust(d, first.id, -15, "awarded in error", "game.master", 3 * day)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 0)
+    val all = ledger.entries(d, "p1")
+    test.assertEqual(len(all), 2)
+    test.assertEqual(all[1].entry, "adjustment")
+    test.assertEqual(all[1].corrects, first.id)
+    test.assertEqual(all[1].reason, "awarded in error")
+    test.assertEqual(all[0].baseXp, 15)
+}
+
+@test
+export val rejectsBadAdjustmentsAndAwards = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    award(d, "1", "g1", 15, day, "s1")
+    val id = ledger.entries(d, "p1")[0].id
+    test.assertThrows(fn() { ledger.adjust(d, id, 0, "x", "me", 1) }, "ledger")
+    test.assertThrows(fn() { ledger.adjust(d, id, -1, "", "me", 1) }, "ledger")
+    test.assertThrows(fn() { ledger.adjust(d, id, -1, "x", "", 1) }, "ledger")
+    test.assertThrows(fn() { ledger.adjust(d, 9999, -1, "x", "me", 1) }, "ledger")
+    test.assertThrows(fn() { award(d, "2", "g1", 0, day, "s1") }, "ledger")
+}
