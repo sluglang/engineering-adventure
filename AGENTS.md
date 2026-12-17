@@ -1,0 +1,91 @@
+# Application instructions
+
+This project is written in Slug. Before writing Slug, read
+`slug-lang/README.md`, `slug-lang/getting-started.md`, and
+`slug-lang/language.md`. Find the clutch for what you need in
+`slug-lang/clutches.md`, and read the documentation of each one the project
+pins under `.slug/docs/`; if that folder is missing, run `slug deps fetch`.
+Look unfamiliar APIs up there rather than guessing.
+Use `slug-lang/troubleshooting.md` to diagnose setup, source, runtime, and test
+failures before changing the environment.
+
+## Project details
+
+- Purpose and expected behavior: Engineering Adventure, a self-hosted
+  gamified engineering-improvement platform. The functional brief is
+  `docs/Engineering Adventure.md`; it takes precedence over the Stitch
+  mockups in `docs/ui/`.
+- Supported Slug revision and runner path: `slug-vm 0.10.0`;
+  `/Users/evan/bin/slug/bin/slug` (release installation, `SLUG_HOME=/Users/evan/bin/slug`).
+- Required clutches and platform dependencies: `slug-core`, `slug-net-http`,
+  `slug-net-tcp` (HTTP listener; must be pinned directly), `slug-db-sqlite`,
+  `slug-text-mustache`, `slug-crypto`, `slug-net-fetch` (needs `curl`).
+  `slug-db-sqlite`, `slug-crypto` and `slug-net-tcp` run native code.
+- Source modules and their responsibilities:
+  - `src/main.slug`: entrypoint; opens and migrates the database.
+  - `src/adventure/persistence/db.slug`: open, configuration, migration runner.
+  - `src/adventure/persistence/migrations.slug`: ordered schema migrations
+    (append only; never edit a shipped one).
+  - `src/adventure/domain/portfolio.slug`: guilds, projects and ownership
+    history (intervals; `ownerAt` attributes by time).
+  Planned components follow brief section 18.1: collectors, engineering
+  intelligence, opportunity engine, game engine, presentation, simulator.
+- Run command: `/Users/evan/bin/slug/bin/slug src/main.slug`
+- Test command: `/Users/evan/bin/slug/bin/slug tests/all.slug`
+- Required configuration and sample values: `adventure.db` (database path,
+  default `adventure.db`; SQLite does not create directories).
+
+Findings from the Milestone 1 probe:
+
+- `asset()` returns `bytes`; use `slug.string`'s `fromBytes` before rendering
+  a Mustache template.
+- SQL rows need `as list<{...}>` to become typed records.
+- `slug pack` needs `name` and `version` in `project.toml`.
+- Doc blocks (`/** */`) need a `*` at the start of every non-empty line;
+  the one-line form does not compile.
+- Notes for the Slug team: `docs/Slug developer experience.md`.
+
+For the conventional layout, start with `slug src/main.slug` and
+`slug tests/all.slug`, writing the runner's path for `slug`; replace these if
+this application uses other entries.
+
+## Working rules
+
+- Use the runner recorded above for all Slug commands; `slug` in
+  `slug-lang/` means that runner. Do not download,
+  clone, install, build, rebuild, or substitute a Slug runtime or stage native
+  clutches without explicit user confirmation. If the configured installation
+  is missing or unusable, report the issue and ask how to proceed; do not fall
+  back to a different `slug` on `PATH` or a debug build.
+- Inspect existing modules and tests before making changes.
+- Use supported Slug syntax and verified library signatures. Check the
+  implementation support matrix linked from `slug-lang/README.md` before
+  depending on an unfamiliar language feature.
+- Keep application logic in importable modules under `src/`. Export the
+  intended public surface and keep entrypoint input/output small.
+- Prefer `val`; use `var` for deliberate reassignment. Collection operations
+  produce new values, so retain their results.
+- Use `each`, collection transformations, or tail-position `recur` for
+  repetition. Use `defer` for resource cleanup and rethrow errors that a
+  handler only observes.
+- Give public functions useful type annotations; narrow nilable or union
+  values before using them. An annotation does not convert a value.
+- Add focused tests for changed behavior and run the project's documented
+  checks. Use `@test` for ordinary zero-argument test functions and
+  `@testWith(...)` for input/result examples beside functions; ensure the
+  test entry uses the installed `slug.test.runner` and returns its status.
+  Report the exact commands and any checks
+  you could not run.
+- If a required capability is unavailable, explain the gap and choose an
+  explicit alternative within the task's scope. Do not invent APIs.
+- Keep project-specific guidance here or in project docs outside `slug-lang/`.
+  Update `slug-lang/` as an upstream package.
+
+## Decisions
+
+- **Styling (2026-12-16):** CSS is hand-written from the Stitch design tokens
+  (`docs/ui/`, `engineering_adventure_design_system.md`), using CSS custom
+  properties with a dark default and a light variant. No Tailwind CDN, no Node
+  toolchain. Fonts (Gelasio, Lato, Red Hat Mono) are bundled as woff2 and icons
+  as an inline SVG sprite, all under `assets/`. The Slug brand files in the
+  Stitch export (`palette_*.md`, `slug_logo_*.svg`) are not this app's identity.

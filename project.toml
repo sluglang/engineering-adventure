@@ -1,0 +1,30 @@
+name = "engineering-adventure"
+version = "0.1.0"
+
+[dependencies.slug-core]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-core-0.9.0.clutch"
+sha256 = "ede635d6ab29e083d409aebb186f4019a122565295c7135ed8325e5f3d3b7867"
+
+[dependencies.slug-net-http]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-net-http-0.9.0.clutch"
+sha256 = "8e9fe4c549a11b79d36e546b540dc1d5124e844726b330695a5cd458130d306a"
+
+[dependencies.slug-db-sqlite]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.10.0/slug-db-sqlite-0.10.0.clutch"
+sha256 = "61aa91d25c554dfa48218b8c717c089032895c473510a90a85c597605279ba8c"
+
+[dependencies.slug-text-mustache]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-text-mustache-0.9.0.clutch"
+sha256 = "313843046f98d5d8ee52dc28d39c7f9f22d4812bbe6975b278639f8ca6ee65e4"
+
+[dependencies.slug-crypto]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-crypto-0.9.0.clutch"
+sha256 = "fa4cf5201fcc493df150ecbda565f2b36765dc6e1646dab4d69297fcd7f5951a"
+
+[dependencies.slug-net-fetch]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.10.0/slug-net-fetch-0.10.0.clutch"
+sha256 = "5e4605de186175452898d047ceb35a85cb71242914787fed298d329e5e1365a4"
+
+[dependencies.slug-net-tcp]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-net-tcp-0.9.0.clutch"
+sha256 = "f6f350cc93168adce83c40436f42fb6bbbbde224a21780a47e11a8c9f4a1d5a7"

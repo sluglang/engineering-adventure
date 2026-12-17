@@ -1,0 +1,10 @@
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+
+val main = fn() {
+    val path = db.configuredPath()
+    val database = db.open(path)
+    defer { sqlite.close(database) }
+    val applied = db.migrate(database)
+    println("Engineering Adventure: database $path at schema version ${db.schemaVersion(database)} (applied ${len(applied)} migration(s))")
+}

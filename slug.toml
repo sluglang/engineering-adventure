@@ -1,0 +1,3 @@
+# Configuration for this program. Override with --adventure.db=... or SLUG__...
+[adventure]
+db = "adventure.db"
