@@ -49,6 +49,10 @@ failures before changing the environment.
     idempotent events and awards, `cycle` (settle then discover) per project.
   - `src/adventure/game/`: `season.slug` (Game Master seasons) and
     `ledger.slug` (append-only XP ledger; totals are queries).
+  - `src/adventure/persistence/atomic.slug`: `atomically`, nestable units via
+    SAVEPOINT (`slug.db.sqlite.transaction` uses BEGIN, which cannot nest).
+  - `src/adventure/simulator/clock.slug`: demo `bootstrap`, `advance` (one live
+    tick), `ensureSeason`; the simulated clock is stored in `app_meta`.
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
@@ -64,7 +68,8 @@ failures before changing the environment.
 - Test command: `/Users/evan/bin/slug/bin/slug tests/all.slug`
 - Required configuration and sample values (`slug.toml`): `adventure.db`
   (database path; SQLite does not create directories), `adventure.host`
-  (`127.0.0.1`), `adventure.port` (`8080`), `adventure.mode` (`live` or
+  (`127.0.0.1`), `adventure.port` (`8080`), `simulator.live_seconds` (demo: real
+  seconds per simulated tick, 0 = static), `adventure.mode` (`live` or
   `demo`; demo uses `adventure.demo_db` and the `[simulator]` seed). Use `--adventure.port=...`.
   Ctrl-C or SIGTERM stops the server cleanly.
 
@@ -85,6 +90,9 @@ Findings from the Milestone 1 probe:
   Tests can use `slug.io.fs` `temporaryDirectory` and `removeAll` for files.
 - Map literal keys are strings: `{spring: x}` is the key "spring"; write
   `{[spring]: x}` for a variable key.
+- `select` cases take `/>` handlers (`recv c /> fn(v) {..}`); `chan<T>()`
+  returns `[sink, source]`; `recur` inside a handler recurs that handler, so
+  loop from the enclosing function's tail instead.
 - Doc blocks (`/** */`) are top level only (use `//` inside functions), need a `*`
   at the start of every non-empty line, and the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.

@@ -1,0 +1,115 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val {map, range} = import("slug.std")
+val db = import("adventure.persistence.db")
+val clock = import("adventure.simulator.clock")
+val seasons = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+val policyModule = import("adventure.policy.policy")
+
+val hour = 3600000
+val day = 24 * hour
+val start = 1700000000000
+val policy = policyModule.defaults()
+
+val demoDb = fn():sqlite.Database {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    db.claimMode(d, "demo")
+    d
+}
+
+type EntryRow = {project_id: str, guild_id: str, base_xp: num, occurred_at: num, season_id: str|nil}
+type IdRow = {id: str}
+
+val ledgerRows = fn(d:sqlite.Database):list<EntryRow> {
+    sqlite.query(d, "SELECT project_id, guild_id, base_xp, occurred_at, season_id FROM xp_ledger ORDER BY occurred_at, project_id, opportunity_id") as list<EntryRow>
+}
+
+val observationIds = fn(d:sqlite.Database):list<str> {
+    (sqlite.query(d, "SELECT id FROM observation ORDER BY id") as list<IdRow>) /> map(fn(r) { r.id })
+}
+
+@test
+export val bootstrapStoresTheClockAndSeasonOne = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    test.assertEqual(clock.current(d), nil)
+    val c = clock.bootstrap(d, 42, 20, start, 6 * hour, policy)
+    test.assertEqual(c, {tick: 20, now: start + 20 * 6 * hour})
+    test.assertEqual(clock.current(d), c)
+    test.assertEqual((seasons.at(d, start) as seasons.Season).name, "Season I: The Great Expedition")
+}
+
+@test
+export val advancingMovesTheClockAndTheWorld = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    clock.bootstrap(d, 42, 20, start, 6 * hour, policy)
+    val before = len(observationIds(d))
+    val c = clock.advance(d, 42, 6 * hour, policy)
+    test.assertEqual(c, {tick: 21, now: start + 21 * 6 * hour})
+    test.assertEqual(clock.current(d), c)
+    test.assertTrue(len(observationIds(d)) > before)
+}
+
+// The same seed gives the same world however the ticks are taken.
+@test
+export val historyThenLiveTicksEqualsOneLongHistory = fn() {
+    val a = demoDb()
+    val b = demoDb()
+    defer { sqlite.close(a) }
+    defer { sqlite.close(b) }
+    clock.bootstrap(a, 7, 40, start, 6 * hour, policy)
+    clock.bootstrap(b, 7, 25, start, 6 * hour, policy)
+    clock.advance(b, 7, 6 * hour, policy)
+    range(14) /> map(fn(i) { clock.advance(b, 7, 6 * hour, policy) })
+    test.assertEqual(clock.current(a), clock.current(b))
+    test.assertEqual(observationIds(a), observationIds(b))
+    test.assertEqual(ledgerRows(a), ledgerRows(b))
+    test.assertTrue(ledger.organisationXp(a) > 0)
+}
+
+@test
+export val resumingFromTheStoredClockContinuesTheSameWorld = fn() {
+    val a = demoDb()
+    defer { sqlite.close(a) }
+    clock.bootstrap(a, 9, 10, start, 6 * hour, policy)
+    clock.advance(a, 9, 6 * hour, policy)
+    // A fresh process would read the clock back and carry on from it.
+    val resumed = clock.current(a) as clock.Clock
+    test.assertEqual(resumed.tick, 11)
+    clock.advance(a, 9, 6 * hour, policy)
+    test.assertEqual((clock.current(a) as clock.Clock).tick, 12)
+}
+
+@test
+export val seasonsRollOverSoTheDemoNeverRunsOutsideOne = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    clock.bootstrap(d, 1, 2, start, 6 * hour, policy)
+    clock.ensureSeason(d, start + 31 * day)
+    val second = seasons.at(d, start + 31 * day) as seasons.Season
+    test.assertEqual(second.name, "Season II")
+    test.assertEqual(second.startsAt, start + 30 * day)
+    test.assertTrue((seasons.find(d, "season-1") as seasons.Season).closed)
+    clock.ensureSeason(d, start + 100 * day)
+    test.assertEqual((seasons.at(d, start + 100 * day) as seasons.Season).name, "Season IV")
+    test.assertEqual(len(seasons.list(d)), 4)
+}
+
+@test
+export val ensureSeasonDoesNothingWhenOneCoversTheTime = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    clock.bootstrap(d, 1, 2, start, 6 * hour, policy)
+    clock.ensureSeason(d, start + 5 * day)
+    test.assertEqual(len(seasons.list(d)), 1)
+}
+
+@test
+export val advancingADatabaseWithoutAClockExplainsWhatToDo = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { clock.advance(d, 1, 6 * hour, policy) }, "simulator")
+}

@@ -25,3 +25,6 @@ static_analysis_finding = 72
 seed = 42
 history_ticks = 60
 tick_hours = 6
+# Real seconds between live simulated ticks in demo mode (0 turns the live
+# simulation off, leaving the world as built).
+live_seconds = 20

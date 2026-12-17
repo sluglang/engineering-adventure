@@ -3,12 +3,9 @@ val signal = import("slug.os.signal")
 val tcp = import("slug.net.tcp")
 val http = import("slug.net.http")
 val time = import("slug.time")
-val {each} = import("slug.std")
 val db = import("adventure.persistence.db")
 val portfolio = import("adventure.domain.portfolio")
-val world = import("adventure.simulator.world")
-val completion = import("adventure.opportunity.completion")
-val season = import("adventure.game.season")
+val clock = import("adventure.simulator.clock")
 val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
 
@@ -35,18 +32,34 @@ val main = fn() {
         val tickMs = cfg("simulator.tick_hours", 6) * 3600000
         println("Simulating $ticks ticks of ${cfg("simulator.tick_hours", 6)}h with seed $seed...")
         val startMs = time.nowMs() - ticks * tickMs
+        clock.bootstrap(database, seed, ticks, startMs, tickMs, policyModule.load(policyModule.configuredPath()))
+    }
+
+    // Demo mode keeps the simulated world moving: every `live_seconds` of real
+    // time one simulated tick passes. The clock is stored, so a restart resumes.
+    val liveSeconds = cfg("simulator.live_seconds", 20)
+    val [haltSink, halt] = chan<bool>()
+    if (mode == "demo" && liveSeconds > 0) {
+        val seed = cfg("simulator.seed", 42)
+        val tickMs = cfg("simulator.tick_hours", 6) * 3600000
         val policy = policyModule.load(policyModule.configuredPath())
-        // Season I covers the demo's history and the weeks after it.
-        season.create(database, "season-1", "Season I: The Great Expedition", startMs, startMs + 30 * 24 * 3600000, "demo")
-        world.run(database, seed, ticks, startMs, tickMs, fn(now:num):nil {
-            world.roster /> each(fn(p) { completion.cycle(database, p.id, "simulated", now, policy) })
-            nil
-        })
+        val beat = fn():nil {
+            val again = select {
+                recv halt /> fn(_) { false }
+                after liveSeconds * 1000 /> fn(_) {
+                    clock.advance(database, seed, tickMs, policy)
+                    true
+                }
+            }
+            if (again) { recur() } else { nil }
+        }
+        spawn { beat() }
+        println("Live simulation: one ${cfg("simulator.tick_hours", 6)}h tick every ${liveSeconds}s")
     }
 
     val listener = tcp.listen(host, port)
     val stop = signal.notify(["int", "term"])
-    spawn { select { recv stop }; tcp.close(listener) }
+    spawn { select { recv stop }; close(haltSink); tcp.close(listener) }
     println("Engineering Adventure listening on http://$host:$port/ (Ctrl-C to stop)")
     http.serve(listener, app.handler(database, if (mode == "demo") { app.demoMode } else { app.liveMode }))
     println("Stopped.")

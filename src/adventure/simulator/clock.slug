@@ -1,0 +1,122 @@
+val string = import("slug.string")
+val sqlite = import("slug.db.sqlite")
+val {each, map} = import("slug.std")
+val atomic = import("adventure.persistence.atomic")
+val world = import("adventure.simulator.world")
+val season = import("adventure.game.season")
+val completion = import("adventure.opportunity.completion")
+val policyModule = import("adventure.policy.policy")
+
+/**
+ * The demo's simulated clock. The time of the last simulated tick and its
+ * number are stored in the demo database, so restarting resumes where the demo
+ * left off and the same seed always produces the same history, whether it is
+ * built in one go or advanced a tick at a time. See
+ * docs/decisions/2026-12-16-seasons-and-simulated-time.md.
+ */
+export type Clock = {tick: num, now: num}
+
+val seasonLengthMs:num = 30 * 24 * 3600000
+
+val romans:list<str> = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX"]
+
+val numeral = fn(n:num):str { if (n >= 1 && n <= len(romans)) { romans[n - 1] } else { "$n" } }
+
+val meta = fn(d:sqlite.Database, key:str):str|nil {
+    val rows = sqlite.query(d, "SELECT value FROM app_meta WHERE key = ?", key) as list<{value: str}>
+    match rows {
+        [r, ..._] => r.value
+        _ => nil
+    }
+}
+
+val setMeta = fn(d:sqlite.Database, key:str, value:str):nil {
+    sqlite.exec(d, "INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", key, value)
+    nil
+}
+
+/**
+ * The stored clock, or nil for a database that has none.
+ */
+export val current = fn(d:sqlite.Database):Clock|nil {
+    match [meta(d, "sim_tick"), meta(d, "sim_now")] {
+        [t:str, n:str] => {tick: string.toInt(t) ?? 0, now: string.toInt(n) ?? 0}
+        _ => nil
+    }
+}
+
+val store = fn(d:sqlite.Database, tick:num, now:num):nil {
+    setMeta(d, "sim_tick", "$tick")
+    setMeta(d, "sim_now", "$now")
+}
+
+/**
+ * Makes sure a season covers `now`. When the last season has ended, closes it
+ * and opens consecutive ones until one covers `now`, so the demo never runs
+ * outside a season. Does nothing when a season already covers `now`.
+ */
+export val ensureSeason = fn(d:sqlite.Database, now:num):nil {
+    match season.at(d, now) {
+        nil => {
+            val all = season.list(d)
+            match all {
+                [] => nil
+                _ => {
+                    val last = all[len(all) - 1]
+                    if (last.endsAt <= now) {
+                        season.close(d, last.id)
+                        val n = len(all) + 1
+                        season.create(d, "season-$n", "Season ${numeral(n)}", last.endsAt, last.endsAt + seasonLengthMs, "demo")
+                        recur(d, now)
+                    } else { nil }
+                }
+            }
+        }
+        _ => nil
+    }
+}
+
+/**
+ * Settles quests and awards XP for every simulated project at `now`.
+ */
+val settle = fn(d:sqlite.Database, now:num, policy:policyModule.Policy):nil {
+    world.roster /> each(fn(p) { completion.cycle(d, p.id, "simulated", now, policy) })
+    nil
+}
+
+/**
+ * Builds the demo organization: Season I from `startMs`, the first
+ * observations, then `ticks` ticks of history, settling after each, and stores
+ * the clock. All or nothing, so an interrupted build leaves no half-made world.
+ */
+export val bootstrap = fn(d:sqlite.Database, seed:num, ticks:num, startMs:num, tickMs:num, policy:policyModule.Policy):Clock {
+    atomic.atomically(d, fn(x:sqlite.Database):Clock {
+        season.create(x, "season-1", "Season I: The Great Expedition", startMs, startMs + seasonLengthMs, "demo")
+        world.run(x, seed, ticks, startMs, tickMs, fn(now:num):nil {
+            ensureSeason(x, now)
+            settle(x, now, policy)
+        })
+        val clock = {tick: ticks, now: startMs + ticks * tickMs}
+        store(x, clock.tick, clock.now)
+        clock
+    })
+}
+
+/**
+ * Advances the simulated world by one tick of `tickMs`: observes every project
+ * again, moves to a new season if needed, settles quests and awards XP, and
+ * stores the clock, as one atomic unit.
+ */
+export val advance = fn(d:sqlite.Database, seed:num, tickMs:num, policy:policyModule.Policy):Clock {
+    match current(d) {
+        nil => throw {type: "simulator", msg: "this demo database has no simulated clock; delete it so it can be rebuilt"}
+        c => atomic.atomically(d, fn(x:sqlite.Database):Clock {
+            val next = {tick: c.tick + 1, now: c.now + tickMs}
+            world.tick(x, seed, next.tick, next.now)
+            ensureSeason(x, next.now)
+            settle(x, next.now, policy)
+            store(x, next.tick, next.now)
+            next
+        })
+    }
+}
