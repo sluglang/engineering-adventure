@@ -4,6 +4,7 @@ val {map} = import("slug.std")
 val assets = import("adventure.web.assets")
 val view = import("adventure.web.view")
 val engine = import("adventure.opportunity.engine")
+val ledger = import("adventure.game.ledger")
 
 /**
  * HTTP routes. `handler` closes over an open database and returns an
@@ -73,7 +74,8 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handle
             html(200, view.homePage({
                 guilds: count(db, "guild"), projects: count(db, "project"),
                 observations: count(db, "observation"),
-                potentialXp: potential.potentialXp, quests: potential.quests
+                potentialXp: potential.potentialXp, quests: potential.quests,
+                earnedXp: ledger.organisationXp(db)
             }, dataMode))
         }],
         ["GET", "/static/*rest", staticFile]

@@ -45,6 +45,10 @@ failures before changing the environment.
   - `src/adventure/opportunity/engine.slug`: quest discovery and lifecycle
     (available, unverifiable, withdrawn; completion is the next slice), Potential
     XP per project, guild and organisation.
+  - `src/adventure/opportunity/completion.slug`: evidence-based completion,
+    idempotent events and awards, `cycle` (settle then discover) per project.
+  - `src/adventure/game/`: `season.slug` (Game Master seasons) and
+    `ledger.slug` (append-only XP ledger; totals are queries).
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
@@ -79,8 +83,10 @@ Findings from the Milestone 1 probe:
   typed records are not `json.Json` (use `as json.Json`).
 - Bytes literals are `0x".."`; there is no string `replace`/`contains`.
   Tests can use `slug.io.fs` `temporaryDirectory` and `removeAll` for files.
-- Doc blocks (`/** */`) need a `*` at the start of every non-empty line;
-  the one-line form does not compile.
+- Map literal keys are strings: `{spring: x}` is the key "spring"; write
+  `{[spring]: x}` for a variable key.
+- Doc blocks (`/** */`) are top level only (use `//` inside functions), need a `*`
+  at the start of every non-empty line, and the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.
 
 For the conventional layout, start with `slug src/main.slug` and

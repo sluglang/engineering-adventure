@@ -7,7 +7,8 @@ val {each} = import("slug.std")
 val db = import("adventure.persistence.db")
 val portfolio = import("adventure.domain.portfolio")
 val world = import("adventure.simulator.world")
-val engine = import("adventure.opportunity.engine")
+val completion = import("adventure.opportunity.completion")
+val season = import("adventure.game.season")
 val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
 
@@ -34,9 +35,13 @@ val main = fn() {
         val tickMs = cfg("simulator.tick_hours", 6) * 3600000
         println("Simulating $ticks ticks of ${cfg("simulator.tick_hours", 6)}h with seed $seed...")
         val startMs = time.nowMs() - ticks * tickMs
-        world.run(database, seed, ticks, startMs, tickMs)
         val policy = policyModule.load(policyModule.configuredPath())
-        world.roster /> each(fn(p) { engine.reconcile(database, p.id, "simulated", startMs + ticks * tickMs, policy) })
+        // Season I covers the demo's history and the weeks after it.
+        season.create(database, "season-1", "Season I: The Great Expedition", startMs, startMs + 30 * 24 * 3600000, "demo")
+        world.run(database, seed, ticks, startMs, tickMs, fn(now:num):nil {
+            world.roster /> each(fn(p) { completion.cycle(database, p.id, "simulated", now, policy) })
+            nil
+        })
     }
 
     val listener = tcp.listen(host, port)

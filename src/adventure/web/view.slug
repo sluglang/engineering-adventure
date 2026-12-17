@@ -40,13 +40,13 @@ val shell = fn(title:str, navKey:str, dataMode:str, content:str):str {
     })
 }
 
-export type HomeData = {guilds: num, projects: num, observations: num, potentialXp: num, quests: num}
+export type HomeData = {guilds: num, projects: num, observations: num, potentialXp: num, quests: num, earnedXp: num}
 
 /**
  * Adventure Headquarters.
  */
 export val homePage = fn(data:HomeData, dataMode:str):str {
-    shell("Adventure Headquarters", "home", dataMode, mustache.render(home, {guilds: data.guilds, projects: data.projects, observations: data.observations, potentialXp: data.potentialXp, quests: data.quests, dataMode: dataMode}))
+    shell("Adventure Headquarters", "home", dataMode, mustache.render(home, {guilds: data.guilds, projects: data.projects, observations: data.observations, potentialXp: data.potentialXp, quests: data.quests, earnedXp: data.earnedXp, dataMode: dataMode}))
 }
 
 /**

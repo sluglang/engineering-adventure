@@ -117,12 +117,13 @@ export val history = fn(db:sqlite.Database, projectId:str, kind:str, origin:str)
 }
 
 /**
- * The most recently observed observation of a kind, or nil if none.
+ * The most recently observed observation of a kind, or nil if none. Reads one
+ * row rather than the whole history, because state is derived on every request.
  */
 export val latest = fn(db:sqlite.Database, projectId:str, kind:str, origin:str):Observation|nil {
-    val all = history(db, projectId, kind, origin)
-    match all {
-        [o, ..._] => o
+    val rows = sqlite.query(db, "SELECT $columns FROM observation WHERE project_id = ? AND kind = ? AND origin = ? ORDER BY observed_at DESC, id LIMIT 1", projectId, kind, origin) as list<Row>
+    match rows {
+        [r, ..._] => toObservation(r)
         _ => nil
     }
 }

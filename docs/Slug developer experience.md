@@ -156,6 +156,20 @@ from typed values needs `as json.Json` per element and explicit
 `shuffle` generic over the element type, and let a record whose fields are all
 `Json` be assignable to `Json`.
 
+### 17. Map literal keys are strings, which bit twice
+`{spring: "3.3.6"}` silently sets the key `"spring"`, not the variable's value.
+It is documented ("bare map keys are strings"), but both times I wrote it in a
+test it produced a plausible-looking map and a failure far from the cause. A
+lint for a bare key that shadows a variable in scope would have caught it.
+
+### 18. Startup cost of a derived-state workload
+Building the simulated organization (60 ticks, 12 projects, observation
+ingestion plus a settle-and-discover cycle per project per tick) takes ~12 s on
+0.10.0. A profile showed no single hotspot I could fix (SQLite synchronous
+mode barely mattered); one real win was reading one row for "latest
+observation" instead of the whole history (24 s to 14 s). A way to profile a
+Slug program (time per function) would make this kind of tuning much easier.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**
