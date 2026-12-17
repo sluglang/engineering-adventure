@@ -20,27 +20,27 @@ val {usable, unusableReason, depsOf, findingsOf, lowestJvm} = evidence
  * being listed.
  */
 export type Opportunity = {
-    id: str, projectId: str, category: str, subject: str, size: str, status: str,
+    id: str, key: str, generation: num, projectId: str, category: str, subject: str, size: str, status: str,
     baseXp: num, rule: str, ruleVersion: num, current: str, target: str,
     discoveredAt: num, updatedAt: num, reason: str|nil
 }
 
 type Candidate = {
-    id: str, category: str, subject: str, size: str, rule: str, baseXp: num,
+    key: str, category: str, subject: str, size: str, rule: str, baseXp: num,
     current: str, target: str
 }
 
 type Row = {
-    id: str, project_id: str, category: str, subject: str, size: str, status: str,
+    id: str, key: str, generation: num, project_id: str, category: str, subject: str, size: str, status: str,
     base_xp: num, rule: str, rule_version: num, current_value: str, target_value: str,
     discovered_at: num, updated_at: num, reason: str|nil
 }
 
-val columns = "id, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason"
+val columns = "id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason"
 
 val toOpportunity = fn(r:Row):Opportunity {
     {
-        id: r.id, projectId: r.project_id, category: r.category, subject: r.subject,
+        id: r.id, key: r.key, generation: r.generation, projectId: r.project_id, category: r.category, subject: r.subject,
         size: r.size, status: r.status, baseXp: r.base_xp, rule: r.rule,
         ruleVersion: r.rule_version, current: r.current_value, target: r.target_value,
         discoveredAt: r.discovered_at, updatedAt: r.updated_at, reason: r.reason
@@ -61,7 +61,7 @@ val candidatesOf = fn(c:evidence.Context):list<Candidate> {
             val size = version.sizeOfStep(d.version, target)
             val rule = "dependency.$size"
             {
-                id: "${c.projectId}:dependency:${d.name}", category: "dependency_upgrade",
+                key: "${c.projectId}:dependency:${d.name}", category: "dependency_upgrade",
                 subject: d.name, size: size, rule: rule, baseXp: rewardFor(c.policy, rule),
                 current: d.version, target: target
             }
@@ -69,7 +69,7 @@ val candidatesOf = fn(c:evidence.Context):list<Candidate> {
     } else { [] }
     val jvm = if (usable(c.jvm) && lowestJvm(c) < c.policy.jvmApprovedLts) {
         [{
-            id: "${c.projectId}:jvm", category: "jvm_migration", subject: "jvm",
+            key: "${c.projectId}:jvm", category: "jvm_migration", subject: "jvm",
             size: "lts_migration", rule: "jvm.lts_migration",
             baseXp: rewardFor(c.policy, "jvm.lts_migration"),
             current: "${lowestJvm(c)}", target: "${c.policy.jvmApprovedLts}"
@@ -79,7 +79,7 @@ val candidatesOf = fn(c:evidence.Context):list<Candidate> {
         findingsOf(c) /> filter(fn(f) { f.status == "open" }) /> map(fn(f):Candidate {
             val rule = "finding.${f.severity}"
             {
-                id: "${c.projectId}:finding:${f.id}", category: "static_analysis_finding",
+                key: "${c.projectId}:finding:${f.id}", category: "static_analysis_finding",
                 subject: f.id, size: f.severity, rule: rule, baseXp: rewardFor(c.policy, rule),
                 current: "open", target: "resolved"
             }
@@ -132,6 +132,13 @@ val setStatus = fn(db:sqlite.Database, id:str, status:str, reason:str|nil, now:n
     nil
 }
 
+val insertQuest = fn(db:sqlite.Database, id:str, generation:num, projectId:str, cand:Candidate, price:{baseXp: num, reason: str|nil}, ruleVersion:num, now:num):nil {
+    sqlite.exec(db, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?)",
+        id, cand.key, generation, projectId, cand.category, cand.subject, cand.size, price.baseXp, cand.rule,
+        ruleVersion, cand.current, cand.target, now, now, price.reason)
+    nil
+}
+
 export val find = fn(db:sqlite.Database, id:str):Opportunity|nil {
     val rows = sqlite.query(db, "SELECT $columns FROM opportunity WHERE id = ?", id) as list<Row>
     match rows {
@@ -159,32 +166,54 @@ export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num
     val context = evidence.contextFor(db, projectId, origin, now, policy, freshness)
     val candidates = candidatesOf(context)
     val existing = forProject(db, projectId)
+    val latestOf = fn(key:str):Opportunity|nil {
+        existing /> filter(fn(q) { q.key == key }) /> reduce(nil, fn(best:Opportunity|nil, q:Opportunity):Opportunity|nil {
+            match best {
+                nil => q
+                b => if (q.generation > b.generation) { q } else { b }
+            }
+        })
+    }
+    // Net improvement only: a candidate at or below a target already completed
+    // for the same subject earns nothing, but is still shown. See
+    // docs/decisions/2026-12-16-net-improvement-anti-abuse.md.
+    val priced = fn(cand:Candidate):{baseXp: num, reason: str|nil} {
+        val earned = std.find(existing, fn(q) { q.key == cand.key && q.status == "completed" && !version.isBelow(q.target, cand.target) })
+        match earned {
+            nil => {baseXp: cand.baseXp, reason: nil}
+            q => {baseXp: 0, reason: "no reward: ${cand.subject} was already completed at ${q.target}"}
+        }
+    }
     val summary = candidates /> reduce(emptySummary, fn(acc:Summary, cand:Candidate):Summary {
-        match std.find(existing, fn(q) { q.id == cand.id }) {
+        val price = priced(cand)
+        match latestOf(cand.key) {
             nil => {
-                sqlite.exec(db, "INSERT INTO opportunity (id, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason) VALUES (?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, NULL)",
-                    cand.id, projectId, cand.category, cand.subject, cand.size, cand.baseXp, cand.rule,
-                    policy.scoringVersion, cand.current, cand.target, now, now)
+                insertQuest(db, cand.key, 1, projectId, cand, price, policy.scoringVersion, now)
                 acc + {created: acc.created + 1}
             }
             q => {
-                if (q.status == "completed" || q.status == "superseded" || q.status == "partially_satisfied") { acc }
+                if (q.status == "completed" || q.status == "superseded") {
+                    insertQuest(db, "${cand.key}#${q.generation + 1}", q.generation + 1, projectId, cand, price, policy.scoringVersion, now)
+                    acc + {created: acc.created + 1}
+                }
+                else if (q.status == "partially_satisfied") { acc }
                 else {
-                    val changed = q.size != cand.size || q.baseXp != cand.baseXp || q.current != cand.current
+                    val changed = q.size != cand.size || q.baseXp != price.baseXp || q.current != cand.current
                         || q.target != cand.target || q.ruleVersion != policy.scoringVersion || q.rule != cand.rule
+                        || q.reason != price.reason
                     val wasDormant = q.status == "unverifiable" || q.status == "withdrawn"
                     if (changed || wasDormant) {
-                        sqlite.exec(db, "UPDATE opportunity SET size = ?, status = 'available', base_xp = ?, rule = ?, rule_version = ?, current_value = ?, target_value = ?, reason = NULL, updated_at = ? WHERE id = ?",
-                            cand.size, cand.baseXp, cand.rule, policy.scoringVersion, cand.current, cand.target, now, q.id)
+                        sqlite.exec(db, "UPDATE opportunity SET size = ?, status = 'available', base_xp = ?, rule = ?, rule_version = ?, current_value = ?, target_value = ?, reason = ?, updated_at = ? WHERE id = ?",
+                            cand.size, price.baseXp, cand.rule, policy.scoringVersion, cand.current, cand.target, price.reason, now, q.id)
                     }
                     if (wasDormant) { acc + {revived: acc.revived + 1} } else if (changed) { acc + {updated: acc.updated + 1} } else { acc }
                 }
             }
         }
     })
-    val openIds = candidates /> map(fn(cand) { cand.id })
+    val openKeys = candidates /> map(fn(cand) { cand.key })
     existing
-        /> filter(fn(q) { (q.status == "available" || q.status == "unverifiable") && !contains(openIds, q.id) })
+        /> filter(fn(q) { (q.status == "available" || q.status == "unverifiable") && !contains(openKeys, q.key) })
         /> reduce(summary, fn(acc:Summary, q:Opportunity):Summary {
             val verdict = assess(q, context)
             if (verdict.action == "withdraw") {

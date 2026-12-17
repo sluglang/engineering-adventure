@@ -282,3 +282,42 @@ export val theSimulatedWorldProducesQuestsAcrossCategories = fn() {
     test.assertEqual(engine.reconcile(d, "decision-engine", "simulated", now, policy), {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0})
     test.assertTrue(engine.potentialForGuild(d, "underwriting").potentialXp > 0)
 }
+
+val markCompleted = fn(d:sqlite.Database, id:str) {
+    sqlite.exec(d, "UPDATE opportunity SET status = 'completed' WHERE id = ?", id)
+}
+
+@test
+export val regressingAfterCompletionIsANewQuestWorthNothing = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    markCompleted(d, springId)
+    observe(d, "dependency_inventory", 3000, inventory("3.1.12"))
+    test.assertEqual(reconcile(d, 3500).created, 1)
+    val again = engine.find(d, "$springId#2") as engine.Opportunity
+    test.assertEqual(again.generation, 2)
+    test.assertEqual(again.key, springId)
+    test.assertEqual(again.baseXp, 0)
+    test.assertEqual(again.reason, "no reward: org.springframework.boot:spring-boot-starter-web was already completed at 3.2.12")
+    test.assertEqual(reconcile(d, 4000), {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0})
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 0)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "completed")
+}
+
+@test
+export val aRaisedTargetAfterCompletionIsANewQuestThatPays = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    markCompleted(d, springId)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    val raised:policyModule.Policy = policy + {dependencyTargets: policy.dependencyTargets + {"org.springframework.boot:spring-boot-starter-web": "3.3.6"}}
+    reconcile(d, 3500, raised)
+    val next = engine.find(d, "$springId#2") as engine.Opportunity
+    test.assertEqual(next.baseXp, 15)
+    test.assertEqual(next.reason, nil)
+    test.assertEqual(next.target, "3.3.6")
+}

@@ -53,5 +53,15 @@ export val all:list<Migration> = [
             "CREATE TABLE opportunity (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), category TEXT NOT NULL CHECK (category IN ('dependency_upgrade', 'jvm_migration', 'static_analysis_finding')), subject TEXT NOT NULL, size TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('available', 'partially_satisfied', 'completed', 'withdrawn', 'superseded', 'unverifiable')), base_xp INTEGER NOT NULL CHECK (base_xp >= 0), rule TEXT NOT NULL, rule_version INTEGER NOT NULL, current_value TEXT NOT NULL, target_value TEXT NOT NULL, discovered_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, reason TEXT)",
             "CREATE INDEX opportunity_project ON opportunity (project_id, status)"
         ]
+    },
+    {
+        version: 7,
+        name: "opportunity-generations",
+        statements: [
+            "ALTER TABLE opportunity ADD COLUMN key TEXT",
+            "ALTER TABLE opportunity ADD COLUMN generation INTEGER NOT NULL DEFAULT 1",
+            "UPDATE opportunity SET key = id",
+            "CREATE INDEX opportunity_key ON opportunity (key, generation)"
+        ]
     }
 ]
