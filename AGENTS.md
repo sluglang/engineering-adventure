@@ -19,8 +19,9 @@ failures before changing the environment.
   `/Users/evan/bin/slug/bin/slug` (release installation, `SLUG_HOME=/Users/evan/bin/slug`).
 - Required clutches and platform dependencies: `slug-core`, `slug-net-http`,
   `slug-net-tcp` (HTTP listener; must be pinned directly), `slug-db-sqlite`,
-  `slug-text-mustache`, `slug-crypto`, `slug-net-fetch` (needs `curl`).
-  `slug-db-sqlite`, `slug-crypto` and `slug-net-tcp` run native code.
+  `slug-text-mustache`, `slug-crypto`, `slug-net-fetch` (needs `curl`),
+  `slug-io-fs` (policy and configuration files).
+  `slug-db-sqlite`, `slug-crypto`, `slug-net-tcp` and `slug-io-fs` run native code.
 - Source modules and their responsibilities:
   - `src/main.slug`: entrypoint; opens and migrates the database.
   - `src/adventure/persistence/db.slug`: open, configuration, migration runner.

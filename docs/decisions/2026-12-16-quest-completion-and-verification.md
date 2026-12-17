@@ -1,6 +1,6 @@
 # Quest completion and verification
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

@@ -1,6 +1,6 @@
 # Minimal net-improvement rule against gaming
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

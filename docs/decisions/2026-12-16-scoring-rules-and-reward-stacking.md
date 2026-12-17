@@ -1,6 +1,6 @@
 # Scoring rules, the XP ledger and reward stacking
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

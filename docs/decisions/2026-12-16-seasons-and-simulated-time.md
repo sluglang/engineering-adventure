@@ -1,6 +1,6 @@
 # Seasons, event time and the demo clock
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

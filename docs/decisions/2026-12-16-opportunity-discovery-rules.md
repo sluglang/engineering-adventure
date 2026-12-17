@@ -1,6 +1,6 @@
 # Opportunity discovery rules and technology targets
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
