@@ -1,0 +1,48 @@
+val string = import("slug.string")
+val {map, range, find} = import("slug.std")
+
+/**
+ * Version numbers as the dependency and JVM policies use them: dot-separated
+ * numeric components, ignoring any qualifier after a component's digits, so
+ * "31.1-jre" is [31, 1] and "3.0.0-M1" is [3, 0, 0]. A component with no
+ * leading digits counts as 0.
+ */
+export type Version = list<num>
+
+val leadingDigits = fn(chars:list<str>, acc:str = ""):str {
+    match chars {
+        [c, ...rest] => if (string.isDigit(c)) { recur(rest, acc + c) } else { acc }
+        _ => acc
+    }
+}
+
+export val parse = fn(text:str):Version {
+    string.split(text, ".") /> map(fn(part) { string.toInt(leadingDigits(string.chars(part))) ?? 0 })
+}
+
+/**
+ * -1, 0 or 1 as `a` is below, equal to or above `b`; missing trailing
+ * components count as 0, so 1.2 equals 1.2.0.
+ */
+export val compare = fn(a:Version, b:Version):num {
+    val width = if (len(a) > len(b)) { len(a) } else { len(b) }
+    val at = fn(v:Version, i:num):num { if (i < len(v)) { v[i] } else { 0 } }
+    val differing = find(range(width), fn(i) { at(a, i) != at(b, i) })
+    match differing {
+        nil => 0
+        i => if (at(a, i) < at(b, i)) { -1 } else { 1 }
+    }
+}
+
+export val isBelow = fn(current:str, target:str):bool { compare(parse(current), parse(target)) < 0 }
+
+/**
+ * The size of the step from `current` to `target`: `major` when the first
+ * component differs, `minor` when the second does, otherwise `patch`.
+ */
+export val sizeOfStep = fn(current:str, target:str):str {
+    val a = parse(current)
+    val b = parse(target)
+    val at = fn(v:Version, i:num):num { if (i < len(v)) { v[i] } else { 0 } }
+    if (at(a, 0) != at(b, 0)) { "major" } else if (at(a, 1) != at(b, 1)) { "minor" } else { "patch" }
+}

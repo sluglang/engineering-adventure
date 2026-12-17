@@ -1,0 +1,104 @@
+val toml = import("slug.fmt.toml")
+val string = import("slug.string")
+val fs = import("slug.io.fs")
+val {contains, reduce} = import("slug.std")
+val version = import("adventure.policy.version")
+
+/**
+ * Technology policy and scoring rules, loaded from TOML so they can change
+ * without a release (docs/decisions/2026-12-16-opportunity-discovery-rules.md
+ * and 2026-12-16-scoring-rules-and-reward-stacking.md). A malformed file fails
+ * loudly with a `policy` error rather than being partly applied.
+ */
+export type Policy = {
+    scoringVersion: num,
+    rules: map<str, num>,
+    jvmApprovedLts: num,
+    dependencyTargets: map<str, str>
+}
+
+export val requiredRules:list<str> = [
+    "dependency.patch", "dependency.minor", "dependency.major",
+    "finding.minor", "finding.major", "finding.critical", "jvm.lts_migration"
+]
+
+val defaultText:str = string.fromBytes(asset("policy/default.toml"))
+
+val bad = fn(msg:str):never { throw {type: "policy", msg: msg} }
+
+val section = fn(doc:map<str, toml.Toml>, name:str):map<str, toml.Toml> {
+    match doc[name] {
+        m:map => m as map<str, toml.Toml>
+        nil => bad("missing [$name] section")
+        _ => bad("[$name] must be a table")
+    }
+}
+
+val wholeNumber = fn(value:toml.Toml|nil, what:str, atLeast:num):num {
+    match value {
+        n:num => if (n >= atLeast && n == int(n)) { n } else { bad("$what must be a whole number of at least $atLeast") }
+        _ => bad("$what must be a whole number of at least $atLeast")
+    }
+}
+
+/**
+ * Parses and validates policy text.
+ */
+export val parse = fn(text:str):Policy {
+    val doc = toml.parse(text)
+    val scoring = section(doc, "scoring")
+    val ruleTable = section(scoring, "rules")
+    val rules = requiredRules /> reduce({}, fn(acc:map<str, num>, name:str):map<str, num> {
+        acc + {[name]: wholeNumber(ruleTable[name], "scoring rule \"$name\"", 0)}
+    })
+    val jvm = section(doc, "jvm")
+    val dependencies = section(doc, "dependencies")
+    val targets = keys(dependencies) /> reduce({}, fn(acc:map<str, str>, name:str):map<str, str> {
+        val entry = match dependencies[name] {
+            m:map => m as map<str, toml.Toml>
+            _ => bad("dependency \"$name\" must be a table with a target")
+        }
+        match entry.target {
+            t:str => if (len(t) > 0 && len(version.parse(t)) > 0) { acc + {[name]: t} } else { bad("dependency \"$name\" target must be a version") }
+            _ => bad("dependency \"$name\" needs a target version string")
+        }
+    })
+    {
+        scoringVersion: wholeNumber(scoring.version, "scoring.version", 1),
+        rules: rules,
+        jvmApprovedLts: wholeNumber(jvm.approved_lts, "jvm.approved_lts", 8),
+        dependencyTargets: targets
+    }
+}
+
+/**
+ * The policy shipped inside the application.
+ */
+export val defaults = fn():Policy { parse(defaultText) }
+
+val readAll = fn(file:fs.File, acc:bytes = 0x""):bytes {
+    match fs.read(file) {
+        nil => acc
+        chunk => recur(file, acc + chunk)
+    }
+}
+
+/**
+ * Loads the policy file at `path`, or the shipped defaults when no file
+ * exists there. A file that exists but is invalid is an error, never ignored.
+ */
+export val load = fn(path:str):Policy {
+    match fs.stat(path) {
+        nil => defaults()
+        _ => {
+            val file = fs.openRead(path)
+            defer { fs.close(file) }
+            parse(string.fromBytes(readAll(file)))
+        }
+    }
+}
+
+/**
+ * The configured policy path (`adventure.policy`, default `config/policy.toml`).
+ */
+export val configuredPath = fn():str { cfg("adventure.policy", "config/policy.toml") }

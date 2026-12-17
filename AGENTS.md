@@ -39,6 +39,9 @@ failures before changing the environment.
   - `src/adventure/intelligence/applicability.slug`: Game Master-declared
     not-applicable aspects (never inferred). Freshness limits are configured
     in `slug.toml` under `[intelligence.freshness]` (hours).
+  - `src/adventure/policy/`: `version.slug` (version compare and step size),
+    `policy.slug` (technology targets and scoring rules from TOML; shipped
+    defaults in `assets/policy/default.toml`, override via `adventure.policy`).
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
@@ -71,6 +74,8 @@ Findings from the Milestone 1 probe:
   says it leaves a string).
 - `slug.random`'s `pick`/`shuffle` lose element types (cast back with `as`);
   typed records are not `json.Json` (use `as json.Json`).
+- Bytes literals are `0x".."`; there is no string `replace`/`contains`.
+  Tests can use `slug.io.fs` `temporaryDirectory` and `removeAll` for files.
 - Doc blocks (`/** */`) need a `*` at the start of every non-empty line;
   the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.

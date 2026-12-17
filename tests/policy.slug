@@ -1,0 +1,79 @@
+val test = import("slug.test")
+val fs = import("slug.io.fs")
+val policy = import("adventure.policy.policy")
+val version = import("adventure.policy.version")
+
+@testWith(["3.2.12"], [3, 2, 12], ["31.1-jre"], [31, 1], ["3.0.0-M1"], [3, 0, 0], ["21"], [21], ["x.y"], [0, 0])
+export val parseVersion = fn(text:str):list<num> { version.parse(text) }
+
+@testWith(["1.2", "1.2.0"], 0, ["1.2.3", "1.10.0"], -1, ["2.0", "1.99.99"], 1, ["33.0.0-jre", "32.1.3-jre"], 1)
+export val compareVersions = fn(a:str, b:str):num { version.compare(version.parse(a), version.parse(b)) }
+
+@testWith(["2.7.18", "3.2.12"], "major", ["3.1.12", "3.2.12"], "minor", ["3.2.1", "3.2.12"], "patch")
+export val stepSizes = fn(a:str, b:str):str { version.sizeOfStep(a, b) }
+
+@test
+export val isBelowIsStrict = fn() {
+    test.assertTrue(version.isBelow("3.1.12", "3.2.12"))
+    test.assertFalse(version.isBelow("3.2.12", "3.2.12"))
+    test.assertFalse(version.isBelow("3.3.0", "3.2.12"))
+}
+
+@test
+export val defaultsAreValid = fn() {
+    val p = policy.defaults()
+    test.assertEqual(p.scoringVersion, 1)
+    test.assertEqual(p.rules["jvm.lts_migration"], 200)
+    test.assertEqual(p.rules["dependency.major"], 50)
+    test.assertEqual(p.jvmApprovedLts, 21)
+    test.assertEqual(p.dependencyTargets["org.postgresql:postgresql"], "42.7.4")
+    test.assertEqual(len(p.dependencyTargets), 8)
+}
+
+val textWith = fn(migrationXp:str):str {
+    "[scoring]\nversion = 1\n[scoring.rules]\n\"dependency.patch\" = 5\n\"dependency.minor\" = 15\n\"dependency.major\" = 50\n\"finding.minor\" = 5\n\"finding.major\" = 20\n\"finding.critical\" = 50\n\"jvm.lts_migration\" = $migrationXp\n[jvm]\napproved_lts = 17\n[dependencies.\"a:b\"]\ntarget = \"1.0.0\"\n"
+}
+
+val minimal = textWith("200")
+
+@test
+export val parsesCustomPolicy = fn() {
+    val p = policy.parse(minimal)
+    test.assertEqual(p.jvmApprovedLts, 17)
+    test.assertEqual(p.dependencyTargets, {"a:b": "1.0.0"})
+}
+
+@test
+export val rejectsMalformedPolicy = fn() {
+    test.assertThrows(fn() { policy.parse("") }, "policy")
+    test.assertThrows(fn() { policy.parse("not toml [") }, "toml.parse")
+    test.assertThrows(fn() { policy.parse(minimal + "\n[dependencies.\"c:d\"]\ntarget = 5\n") }, "policy")
+    test.assertThrows(fn() { policy.parse(minimal + "\n[dependencies.\"c:d\"]\nnote = \"no target\"\n") }, "policy")
+}
+
+@test
+export val rejectsMissingOrBadScoringRules = fn() {
+    test.assertThrows(fn() { policy.parse("[scoring]\nversion = 1\n[scoring.rules]\n[jvm]\napproved_lts = 21\n[dependencies]\n") }, "policy")
+    test.assertThrows(fn() { policy.parse(textWith("-5")) }, "policy")
+}
+
+@test
+export val loadFallsBackToDefaultsWhenNoFile = fn() {
+    test.assertEqual(policy.load("no/such/policy.toml"), policy.defaults())
+}
+
+@test
+export val loadReadsAFileAndRejectsABadOne = fn() {
+    val dir = fs.temporaryDirectory("ea-policy-")
+    defer { fs.removeAll(dir) }
+    val good = fs.join([dir, "policy.toml"])
+    val out = fs.openWrite(good)
+    fs.write(out, minimal)
+    fs.close(out)
+    test.assertEqual(policy.load(good).jvmApprovedLts, 17)
+    val badPath = fs.join([dir, "bad.toml"])
+    val badOut = fs.openWrite(badPath)
+    fs.write(badOut, "[scoring]\n")
+    fs.close(badOut)
+    test.assertThrows(fn() { policy.load(badPath) }, "policy")
+}

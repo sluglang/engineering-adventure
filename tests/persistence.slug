@@ -1,5 +1,6 @@
 val test = import("slug.test")
-val {range, each} = import("slug.std")
+val {range} = import("slug.std")
+val fs = import("slug.io.fs")
 val sqlite = import("slug.db.sqlite")
 val db = import("adventure.persistence.db")
 val migrations = import("adventure.persistence.migrations")
@@ -72,20 +73,17 @@ export val foreignKeysEnforced = fn() {
     test.assertThrows(fn() { sqlite.exec(d, "INSERT INTO c VALUES (99)") })
 }
 
-val restartFile = "test-restart.db"
-
 @test
 export val dataSurvivesRestart = fn() {
-    val first = db.open(restartFile)
-    // Start from an empty file: drop whatever an earlier run left behind.
-    sqlite.exec(first, "PRAGMA foreign_keys = OFF")
-    val leftovers = sqlite.query(first, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'") as list<{name: str}>
-    each(leftovers, fn(t:{name: str}) { sqlite.exec(first, "DROP TABLE ${t.name}") })
+    val dir = fs.temporaryDirectory("ea-restart-")
+    defer { fs.removeAll(dir) }
+    val file = fs.join([dir, "restart.db"])
+    val first = db.open(file)
     db.migrate(first)
     sqlite.exec(first, "INSERT INTO app_meta (key, value) VALUES (?, ?)", "season", "alpha")
     sqlite.close(first)
 
-    val second = db.open(restartFile)
+    val second = db.open(file)
     defer { sqlite.close(second) }
     test.assertEqual(db.migrate(second), [])
     test.assertEqual(sqlite.query(second, "SELECT value FROM app_meta WHERE key = 'season'"), [{value: "alpha"}])

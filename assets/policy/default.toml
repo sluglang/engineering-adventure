@@ -1,0 +1,42 @@
+# Default technology policy and scoring rules, used when no policy file is
+# configured. Copy this file, edit it, and point `adventure.policy` at it to
+# change targets or rewards without a new release.
+
+# Scoring rules: base XP per kind of improvement. Change a value and raise
+# `version`; the ledger records the version each award used. These are
+# initial defaults for simulation and experimentation, not final policy.
+[scoring]
+version = 1
+
+[scoring.rules]
+"dependency.patch" = 5
+"dependency.minor" = 15
+"dependency.major" = 50
+"finding.minor" = 5
+"finding.major" = 20
+"finding.critical" = 50
+"jvm.lts_migration" = 200
+
+# The approved Java LTS release (major version).
+[jvm]
+approved_lts = 21
+
+# Approved dependency versions. This is the organisation's desired version,
+# not necessarily the latest release; a dependency without an entry here
+# produces no quests.
+[dependencies."org.springframework.boot:spring-boot-starter-web"]
+target = "3.2.12"
+[dependencies."com.fasterxml.jackson.core:jackson-databind"]
+target = "2.17.2"
+[dependencies."org.hibernate.orm:hibernate-core"]
+target = "6.4.10"
+[dependencies."org.apache.commons:commons-lang3"]
+target = "3.14.0"
+[dependencies."ch.qos.logback:logback-classic"]
+target = "1.5.6"
+[dependencies."com.google.guava:guava"]
+target = "33.0.0-jre"
+[dependencies."org.postgresql:postgresql"]
+target = "42.7.4"
+[dependencies."io.micrometer:micrometer-core"]
+target = "1.12.10"
