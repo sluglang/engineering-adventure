@@ -1,0 +1,146 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val {filter} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val obs = import("adventure.intelligence.observation")
+val col = import("adventure.intelligence.collection")
+val st = import("adventure.intelligence.state")
+
+val hour = 3600000
+val day = 24 * hour
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    d
+}
+
+val finding:obs.NewObservation = {
+    projectId: "p1", collector: "sim-sonar", kind: "static_analysis_finding", origin: "simulated",
+    observedAt: 1000, collectedAt: 1010, revision: nil, complete: true,
+    payload: {open: 12}
+}
+
+val stateNow = fn(d:sqlite.Database, now:num):st.State {
+    st.stateOf(d, "p1", "static_analysis_finding", "simulated", now)
+}
+
+@test
+export val neverObservedIsUnknown = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = stateNow(d, 5000)
+    test.assertEqual(s.status, "unknown")
+    test.assertEqual(s.observation, nil)
+    test.assertFalse(s.lastRunFailed)
+}
+
+@test
+export val recentObservationIsKnown = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    val s = stateNow(d, 1000 + day)
+    test.assertEqual(s.status, "known")
+    test.assertEqual(s.ageMs, day)
+    test.assertEqual(s.complete, true)
+}
+
+@test
+export val oldObservationIsStale = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    test.assertEqual(stateNow(d, 1000 + 3 * day).status, "known")
+    test.assertEqual(stateNow(d, 1000 + 3 * day + 1).status, "stale")
+}
+
+@test
+export val neverObservedWithFailedRunIsUnavailable = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    col.recordFailure(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 10, 20, "HTTP 503")
+    val s = stateNow(d, 5000)
+    test.assertEqual(s.status, "unavailable")
+    test.assertTrue(s.lastRunFailed)
+}
+
+// Scenario D: a collector failure keeps the last observed state.
+@test
+export val failureKeepsLastObservationAndStatus = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    col.recordSuccess(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 1000, 1010)
+    col.recordFailure(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 2000, 2005, "HTTP 503")
+    val s = stateNow(d, 3000)
+    test.assertEqual(s.status, "known")
+    test.assertEqual((s.observation as obs.Observation).payload.open, 12)
+    test.assertTrue(s.lastRunFailed)
+    test.assertEqual((s.lastRun as col.Run).error, "HTTP 503")
+}
+
+@test
+export val failureDoesNotFreshenAnOldObservation = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    col.recordFailure(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 9 * day, 9 * day + 5, "timeout")
+    test.assertEqual(stateNow(d, 10 * day).status, "stale")
+}
+
+@test
+export val laterSuccessfulRunClearsTheFailureFlag = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    col.recordFailure(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 2000, 2005, "timeout")
+    col.recordSuccess(d, "p1", "sim-sonar", "static_analysis_finding", "simulated", 3000, 3005)
+    test.assertFalse(stateNow(d, 4000).lastRunFailed)
+}
+
+@test
+export val incompleteObservationIsFlagged = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding + {complete: false})
+    val s = stateNow(d, 2000)
+    test.assertEqual(s.status, "known")
+    test.assertEqual(s.complete, false)
+}
+
+@test
+export val perKindFreshnessLimitsApply = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding + {kind: "jvm_version", payload: {build: "17"}})
+    val jvm = st.stateOf(d, "p1", "jvm_version", "simulated", 1000 + 5 * day)
+    test.assertEqual(jvm.status, "known")
+    obs.ingest(d, finding + {kind: "build_result", payload: {ok: true}})
+    test.assertEqual(st.stateOf(d, "p1", "build_result", "simulated", 1000 + 5 * day).status, "stale")
+    val tight:st.Policy = {defaultMaxAgeMs: hour, perKind: {}}
+    test.assertEqual(st.stateOf(d, "p1", "jvm_version", "simulated", 1000 + 2 * hour, tight).status, "stale")
+}
+
+@test
+export val futureObservationHasZeroAge = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    test.assertEqual(stateNow(d, 500).ageMs, 0)
+}
+
+@test
+export val projectStateCoversEveryKindAndIsolatesOrigins = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    val all = st.projectState(d, "p1", "simulated", 2000)
+    test.assertEqual(len(all), len(obs.kinds))
+    test.assertEqual(len(all /> filter(fn(s:st.State):bool { s.status == "known" })), 1)
+    val real = st.projectState(d, "p1", "real", 2000)
+    test.assertEqual(len(real /> filter(fn(s:st.State):bool { s.status == "unknown" })), len(obs.kinds))
+}

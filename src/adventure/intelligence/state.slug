@@ -1,0 +1,87 @@
+val sqlite = import("slug.db.sqlite")
+val {map} = import("slug.std")
+val observation = import("adventure.intelligence.observation")
+val collection = import("adventure.intelligence.collection")
+
+/**
+ * Derived engineering state: what is currently known about one aspect (an
+ * observation kind) of a project. Nothing here is stored; it is computed from
+ * observations and collection runs, so it can never drift from them.
+ *
+ * Statuses:
+ *   known       an observation exists and is recent enough
+ *   stale       an observation exists but is older than the freshness limit
+ *   unknown     never observed, and no failed attempt to explain why
+ *   unavailable never observed, and the latest collection attempt failed
+ *
+ * A collection failure never changes a known or stale status and never
+ * removes the last observation: it is reported alongside, in `lastRunFailed`.
+ * Only age moves known to stale. `complete` is the observation's own flag, so
+ * a consumer can refuse to treat partial data as healthy.
+ */
+export type State = {
+    projectId: str, kind: str, origin: str, status: str,
+    observation: observation.Observation|nil,
+    ageMs: num|nil, complete: bool|nil,
+    lastRun: collection.Run|nil, lastRunFailed: bool
+}
+
+/**
+ * Freshness limits in milliseconds: one default and per-kind overrides.
+ */
+export type Policy = {defaultMaxAgeMs: num, perKind: map<str, num>}
+
+val hour:num = 3600000
+val day:num = 24 * hour
+
+/**
+ * Initial defaults, for simulation and experimentation like the scoring
+ * values: facts that change with every build go stale quickly, slow-moving
+ * platform facts slowly.
+ */
+export val defaultPolicy:Policy = {
+    defaultMaxAgeMs: 7 * day,
+    perKind: {
+        "build_result": day, "deployment_event": 2 * day, "pull_request": 2 * day,
+        "source_revision": 2 * day, "vulnerability": day, "quality_gate": 2 * day,
+        "static_analysis_finding": 3 * day
+    }
+}
+
+export val maxAgeFor = fn(policy:Policy, kind:str):num {
+    policy.perKind[kind] ?? policy.defaultMaxAgeMs
+}
+
+/**
+ * The state of one aspect of a project at time `now`.
+ */
+export val stateOf = fn(db:sqlite.Database, projectId:str, kind:str, origin:str, now:num, policy:Policy = defaultPolicy):State {
+    val latest = observation.latest(db, projectId, kind, origin)
+    val run = collection.lastRun(db, projectId, kind, origin)
+    val failed = match run {
+        nil => false
+        r => !r.succeeded
+    }
+    match latest {
+        nil => {
+            projectId: projectId, kind: kind, origin: origin,
+            status: if (failed) { "unavailable" } else { "unknown" },
+            observation: nil, ageMs: nil, complete: nil, lastRun: run, lastRunFailed: failed
+        }
+        o => {
+            val age = if (now > o.observedAt) { now - o.observedAt } else { 0 }
+            {
+                projectId: projectId, kind: kind, origin: origin,
+                status: if (age <= maxAgeFor(policy, kind)) { "known" } else { "stale" },
+                observation: o, ageMs: age, complete: o.complete, lastRun: run, lastRunFailed: failed
+            }
+        }
+    }
+}
+
+/**
+ * The state of every observation kind for a project.
+ */
+export val projectState = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:Policy = defaultPolicy):list<State> {
+    observation.kinds /> map(fn(kind:str):State { stateOf(db, projectId, kind, origin, now, policy) })
+}

@@ -31,6 +31,10 @@ failures before changing the environment.
   - `src/adventure/intelligence/observation.slug`: normalized observations;
     content-hash ids make ingestion idempotent; `real` and `simulated`
     origins are kept apart.
+  - `src/adventure/intelligence/collection.slug`: collection-run records
+    (successes and failures, never erase observations).
+  - `src/adventure/intelligence/state.slug`: derived state per project and
+    kind: known, stale, unknown, unavailable (not applicable is pending).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
     (shell, nav, page rendering), `app.slug` (routes, security headers).
   - `assets/`: `css/app.css` (hand-written design tokens and components),
