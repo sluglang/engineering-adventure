@@ -1,4 +1,5 @@
 val random = import("slug.random")
+val string = import("slug.string")
 val json = import("slug.fmt.json")
 val sqlite = import("slug.db.sqlite")
 val {map, each, filter, find, range, contains} = import("slug.std")
@@ -20,7 +21,9 @@ val applicability = import("adventure.intelligence.applicability")
  * Payload shapes (the contract the opportunity engine will read):
  *   jvm_version              {build, target, runtime}  JVM major versions, as text
  *   dependency_inventory     {dependencies: [{name, version, direct}]}
- *   static_analysis_finding  {findings: [{id, severity, rule}]}  all currently open
+ *   static_analysis_finding  {analysisFingerprint, findings: [{id, severity, rule, status}]}
+ *                          status is open, suppressed or accepted; the fingerprint
+ *                          changes when scanner version or rule configuration does
  */
 export type RosterGuild = {id: str, name: str, motto: str}
 export type RosterProject = {id: str, name: str, guild: str, stack: str}
@@ -54,7 +57,7 @@ export val roster:list<RosterProject> = [
 export val simulatedKinds:list<str> = ["jvm_version", "dependency_inventory", "static_analysis_finding"]
 
 type Dep = {name: str, version: str, direct: bool}
-type Finding = {id: str, severity: str, rule: str}
+type Finding = {id: str, severity: str, rule: str, status: str}
 type Payload = map<str, json.Json>
 
 val jvmLevels:list<str> = ["8", "11", "17", "21"]
@@ -92,10 +95,17 @@ val startingPayload = fn(rng:random.Generator, project:RosterProject, kind:str):
     } else {
         val count = rng.between(4, 14)
         val found:list<json.Json> = range(count) /> map(fn(i):json.Json {
-            {id: "${project.id}-0-$i", severity: rng.pick(severities) as str, rule: rng.pick(rules) as str}
+            {id: "${project.id}-0-$i", severity: rng.pick(severities) as str, rule: rng.pick(rules) as str, status: "open"}
         })
-        {findings: found}
+        {analysisFingerprint: fingerprint(0), findings: found}
     }
+}
+
+val fingerprint = fn(generation:num):str { "scanner-10.${generation}:rules-default" }
+
+val generationOf = fn(fp:str):num {
+    val parts = string.split(fp, ".")
+    string.toInt(string.split(parts[1], ":")[0]) ?? 0
 }
 
 val nextVersion = fn(name:str, current:str):str {
@@ -137,14 +147,24 @@ val evolve = fn(rng:random.Generator, project:RosterProject, tickNo:num, kind:st
         } else { previous }
     } else {
         val open = previous.findings as list<Finding>
-        val fixed = if (rng.below(100) < 35 && len(open) > 0) { open[rng.between(1, len(open)):] } else { open }
+        val generation = generationOf(previous.analysisFingerprint as str)
+        // A scanner or rule change: the fingerprint moves on and a finding may
+        // vanish without having been fixed.
+        val reconfigured = rng.below(100) < 4
+        val gen = if (reconfigured) { generation + 1 } else { generation }
+        val afterConfig = if (reconfigured && len(open) > 0) { open[1:] } else { open }
+        // Genuine remediation removes findings; suppression keeps them listed.
+        val fixed = if (rng.below(100) < 35 && len(afterConfig) > 0) { afterConfig[rng.between(1, len(afterConfig)):] } else { afterConfig }
+        val suppressIndex = if (rng.below(100) < 10 && len(fixed) > 0) { rng.below(len(fixed)) } else { -1 }
+        val kept:list<json.Json> = range(len(fixed)) /> map(fn(i):json.Json {
+            if (i == suppressIndex) { (fixed[i] + {status: "suppressed"}) as json.Json } else { fixed[i] as json.Json }
+        })
         val added:list<json.Json> = if (rng.below(100) < 30) {
             range(rng.between(1, 2)) /> map(fn(i):json.Json {
-                {id: "${project.id}-$tickNo-$i", severity: rng.pick(severities) as str, rule: rng.pick(rules) as str}
+                {id: "${project.id}-$tickNo-$i", severity: rng.pick(severities) as str, rule: rng.pick(rules) as str, status: "open"}
             })
         } else { [] }
-        val kept:list<json.Json> = fixed /> map(fn(f):json.Json { f as json.Json })
-        {findings: kept + added}
+        {analysisFingerprint: fingerprint(gen), findings: kept + added}
     }
 }
 

@@ -1,6 +1,6 @@
 val test = import("slug.test")
 val sqlite = import("slug.db.sqlite")
-val {filter, map} = import("slug.std")
+val {filter, map, reduce, contains} = import("slug.std")
 val db = import("adventure.persistence.db")
 val portfolio = import("adventure.domain.portfolio")
 val observation = import("adventure.intelligence.observation")
@@ -134,4 +134,28 @@ export val reingestingTheSameTickChangesNothing = fn() {
     val before = observationIds(d)
     world.tick(d, 42, 3, start + 3 * 6 * hour)
     test.assertTrue(len(observationIds(d)) >= len(before))
+}
+
+type FindingRow = {id: str, severity: str, rule: str, status: str}
+
+@test
+export val findingsCarryStatusAndAFingerprintThatSometimesChanges = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 120, start, 6 * hour)
+    val payloads = roster() /> map(fn(id) { observation.history(d, id, "static_analysis_finding", "simulated") })
+    val all = payloads /> map(fn(h) { h /> map(fn(o) { o.payload }) })
+    val flat = all /> map(fn(l) { l })
+    val sawSuppressed = flat /> map(fn(l) {
+        len(l /> filter(fn(p) { len((p.findings as list<FindingRow>) /> filter(fn(f) { f.status == "suppressed" })) > 0 })) > 0
+    })
+    test.assertTrue(len(sawSuppressed /> filter(fn(b) { b })) > 0)
+    val fingerprints = flat /> map(fn(l) { len(l /> map(fn(p) { p.analysisFingerprint as str }) /> distinctCount) })
+    test.assertTrue(len(fingerprints /> filter(fn(n) { n > 1 })) > 0)
+}
+
+val roster = fn():list<str> { world.roster /> map(fn(p) { p.id }) }
+
+val distinctCount = fn(items:list<str>):list<str> {
+    items /> reduce([], fn(acc:list<str>, x:str):list<str> { if (contains(acc, x)) { acc } else { acc :+ x } })
 }
