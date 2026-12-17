@@ -1,0 +1,338 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val {filter} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val obs = import("adventure.intelligence.observation")
+val col = import("adventure.intelligence.collection")
+val seasons = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+val engine = import("adventure.opportunity.engine")
+val completion = import("adventure.opportunity.completion")
+val policyModule = import("adventure.policy.policy")
+
+val hour = 3600000
+val day = 24 * hour
+val policy = policyModule.defaults()
+val spring = "org.springframework.boot:spring-boot-starter-web"
+val springId = "p1:dependency:$spring"
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    seasons.create(d, "s1", "Season I", 0, 10 * day)
+    seasons.create(d, "s2", "Season II", 10 * day, 20 * day)
+    d
+}
+
+val observe = fn(d:sqlite.Database, kind:str, at:num, payload:map<str, any>, complete:bool = true) {
+    obs.ingest(d, {
+        projectId: "p1", collector: "sim", kind: kind, origin: "simulated",
+        observedAt: at, collectedAt: at + 1, revision: nil, complete: complete, payload: payload as map<str, json.Json>
+    })
+}
+
+val cycle = fn(d:sqlite.Database, now:num, pol:policyModule.Policy = policy):completion.Cycle {
+    completion.cycle(d, "p1", "simulated", now, pol)
+}
+
+val inventory = fn(v:str):map<str, any> { {dependencies: [{name: spring, version: v, direct: true}]} }
+
+val jvm = fn(b:str, t:str, r:str):map<str, any> { {build: b, target: t, runtime: r} }
+
+val finding = fn(id:str, status:str):map<str, any> { {id: id, severity: "major", rule: "r", status: status} }
+
+val scan = fn(fingerprint:str, findings:list<map<str, any>>):map<str, any> { {analysisFingerprint: fingerprint, findings: findings} }
+
+// Scenario A: a verified completion awards once.
+@test
+export val verifiedDependencyUpgradeAwardsOnceAndMovesTheNumbers = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 15)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    val c = cycle(d, 3500)
+    test.assertEqual(c.completion.completed, 1)
+    val q = engine.find(d, springId) as engine.Opportunity
+    test.assertEqual(q.status, "completed")
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 15)
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 0)
+    val again = cycle(d, 4000)
+    test.assertEqual(again.completion, {completed: 0, progressed: 0, reverted: 0, blocked: 0, unrewarded: 0})
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual(len(ledger.entries(d, "p1")), 1)
+    val entry = ledger.entries(d, "p1")[0]
+    test.assertEqual(entry.rule, "dependency.minor")
+    test.assertEqual(entry.ruleVersion, 1)
+    test.assertEqual(entry.occurredAt, 3000)
+}
+
+@test
+export val replayingTheSameCompletionNeverDuplicatesTheAward = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    // Re-ingesting the evidence and re-running everything changes nothing.
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3600)
+    cycle(d, 3700)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    val events = sqlite.query(d, "SELECT count(*) AS n FROM engineering_event") as list<{n: num}>
+    test.assertEqual(events[0].n, 1)
+}
+
+@test
+export val evidenceIsStoredWithTheCompletion = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    val evidenceId = observe(d, "dependency_inventory", 3000, inventory("3.2.12")).id
+    cycle(d, 3500)
+    val rows = sqlite.query(d, "SELECT name, satisfied, evidence_observation_id AS evidence, satisfied_at AS at FROM opportunity_condition WHERE opportunity_id = ?", springId) as list<{name: str, satisfied: num, evidence: str, at: num}>
+    test.assertEqual(rows, [{name: "resolved_at_target", satisfied: 1, evidence: evidenceId, at: 3000}])
+}
+
+// Scenario D: a collector failure awards nothing and keeps the last state.
+@test
+export val collectorFailureAwardsNothing = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    col.recordFailure(d, "p1", "sim", "dependency_inventory", "simulated", 3000, 3005, "HTTP 503")
+    val c = cycle(d, 3500)
+    test.assertEqual(c.completion.completed, 0)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "available")
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+}
+
+@test
+export val staleDataCannotCompleteAQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    // The satisfying observation exists but is far too old to trust by now.
+    val c = cycle(d, 3000 + 9 * day)
+    test.assertEqual(c.completion.completed, 0)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "unverifiable")
+}
+
+@test
+export val incompleteEvidenceDoesNotCount = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"), false)
+    test.assertEqual(cycle(d, 3500).completion.completed, 0)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+}
+
+@test
+export val evidenceMustPostdateDiscovery = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    // Upgrade observed before the quest was discovered cannot be evidence for it.
+    observe(d, "dependency_inventory", 1500, inventory("3.2.12"))
+    observe(d, "dependency_inventory", 1800, inventory("3.2.12"))
+    test.assertEqual(cycle(d, 2100).completion.completed, 0)
+}
+
+// Scenario E: attribution follows ownership at the event time.
+@test
+export val awardsGoToTheGuildThatOwnedTheProjectWhenItHappened = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    p.transferProject(d, "p1", "g2", 4000)
+    observe(d, "static_analysis_finding", 4500, scan("f1", [finding("a", "open")]))
+    cycle(d, 4600)
+    observe(d, "static_analysis_finding", 5000, scan("f1", []))
+    cycle(d, 5100)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 15)
+    test.assertEqual(ledger.guildSeasonXp(d, "g2", "s1"), 20)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 35)
+}
+
+@test
+export val lateProcessingStillLandsInTheSeasonOfTheEvent = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 9 * day, inventory("3.2.12"))
+    // Processed after the season boundary, while the data is still fresh.
+    cycle(d, 11 * day)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 15)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s2"), 0)
+}
+
+@test
+export val completionOutsideAnySeasonCountsForLifetimeOnly = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 21 * day, inventory("3.1.12"))
+    cycle(d, 21 * day + 100)
+    observe(d, "dependency_inventory", 22 * day, inventory("3.2.12"))
+    cycle(d, 22 * day + 100)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s2"), 0)
+    test.assertEqual((ledger.entries(d, "p1")[0]).seasonId, nil)
+}
+
+@test
+export val jvmMigrationShowsPartialProgressAndPaysOnlyWhenAllConditionsHold = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    observe(d, "jvm_version", 3000, jvm("21", "21", "17"))
+    val c = cycle(d, 3500)
+    test.assertEqual(c.completion.progressed, 1)
+    val q = engine.find(d, "p1:jvm") as engine.Opportunity
+    test.assertEqual(q.status, "partially_satisfied")
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 200)
+    observe(d, "jvm_version", 4000, jvm("21", "21", "21"))
+    test.assertEqual(cycle(d, 4500).completion.completed, 1)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 200)
+    test.assertEqual(ledger.entries(d, "p1")[0].occurredAt, 4000)
+}
+
+@test
+export val jvmProgressCanRegressBeforeCompletion = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    observe(d, "jvm_version", 3000, jvm("21", "17", "17"))
+    cycle(d, 3500)
+    observe(d, "jvm_version", 4000, jvm("17", "17", "17"))
+    test.assertEqual(cycle(d, 4500).completion.reverted, 1)
+    test.assertEqual((engine.find(d, "p1:jvm") as engine.Opportunity).status, "available")
+}
+
+@test
+export val fixedFindingPaysItsSeverityReward = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "static_analysis_finding", 1000, scan("f1", [finding("a", "open"), finding("b", "open")]))
+    cycle(d, 2000)
+    observe(d, "static_analysis_finding", 3000, scan("f1", [finding("b", "open")]))
+    test.assertEqual(cycle(d, 3500).completion.completed, 1)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 20)
+    test.assertEqual((engine.find(d, "p1:finding:b") as engine.Opportunity).status, "available")
+}
+
+@test
+export val suppressionIsNotAFix = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "static_analysis_finding", 1000, scan("f1", [finding("a", "open")]))
+    cycle(d, 2000)
+    observe(d, "static_analysis_finding", 3000, scan("f1", [finding("a", "suppressed")]))
+    cycle(d, 3500)
+    observe(d, "static_analysis_finding", 4000, scan("f1", []))
+    val c = cycle(d, 4500)
+    test.assertEqual(c.completion.completed, 0)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    test.assertEqual((engine.find(d, "p1:finding:a") as engine.Opportunity).status, "unverifiable")
+}
+
+@test
+export val aChangedScannerConfigurationIsNotAFix = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "static_analysis_finding", 1000, scan("f1", [finding("a", "open")]))
+    cycle(d, 2000)
+    observe(d, "static_analysis_finding", 3000, scan("f2", []))
+    val c = cycle(d, 3500)
+    test.assertEqual(c.completion.blocked, 1)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    val q = engine.find(d, "p1:finding:a") as engine.Opportunity
+    test.assertEqual(q.status, "unverifiable")
+    test.assertEqual(q.reason, "the analysis configuration changed when the finding disappeared")
+    // Later runs do not quietly turn it into a completion.
+    observe(d, "static_analysis_finding", 4000, scan("f2", []))
+    cycle(d, 4500)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+}
+
+@test
+export val regainingGroundAfterCompletionEarnsNothing = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    // Roll back, then upgrade again: the first upgrade was already paid.
+    observe(d, "dependency_inventory", 4000, inventory("3.1.12"))
+    cycle(d, 4500)
+    observe(d, "dependency_inventory", 5000, inventory("3.2.12"))
+    val c = cycle(d, 5500)
+    test.assertEqual(c.completion.completed, 1)
+    test.assertEqual(c.completion.unrewarded, 1)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual((engine.find(d, "$springId#2") as engine.Opportunity).status, "completed")
+}
+
+@test
+export val aRaisedTargetPaysAgainAfterCompletion = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    val raised:policyModule.Policy = policy + {dependencyTargets: policy.dependencyTargets + {[spring]: "3.3.6"}}
+    cycle(d, 4000, raised)
+    observe(d, "dependency_inventory", 5000, inventory("3.3.6"))
+    test.assertEqual(cycle(d, 5500, raised).completion.completed, 1)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 30)
+}
+
+@test
+export val changingTheScoringVersionNeverRewritesPastAwards = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    val richer:policyModule.Policy = policy + {scoringVersion: 2, rules: policy.rules + {"dependency.minor": 99}}
+    cycle(d, 4000, richer)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    test.assertEqual(ledger.entries(d, "p1")[0].ruleVersion, 1)
+}
+
+@test
+export val notApplicableQuestsNeverComplete = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    sqlite.exec(d, "INSERT INTO project_not_applicable (project_id, kind, declared_at, reason) VALUES ('p1', 'jvm_version', 2500, 'Python')")
+    observe(d, "jvm_version", 3000, jvm("21", "21", "21"))
+    cycle(d, 3500)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+}

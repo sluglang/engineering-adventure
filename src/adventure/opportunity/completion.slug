@@ -1,0 +1,257 @@
+val string = import("slug.string")
+val sqlite = import("slug.db.sqlite")
+val tx = import("slug.db.sqlite.transaction")
+val json = import("slug.fmt.json")
+val hash = import("slug.crypto.hash")
+val {map, filter, reduce, find, contains} = import("slug.std")
+val observation = import("adventure.intelligence.observation")
+val state = import("adventure.intelligence.state")
+val policyModule = import("adventure.policy.policy")
+val version = import("adventure.policy.version")
+val portfolio = import("adventure.domain.portfolio")
+val evidence = import("adventure.opportunity.evidence")
+val engine = import("adventure.opportunity.engine")
+val season = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+
+/**
+ * Completion: settles quests from evidence and awards XP once. See
+ * docs/decisions/2026-12-16-quest-completion-and-verification.md and
+ * 2026-12-16-net-improvement-anti-abuse.md.
+ *
+ * A condition is satisfied only by a known, complete observation made after
+ * the quest was discovered; its id is stored with the condition. Nothing is
+ * ever satisfied by absence of data, a stale observation, or a quest simply
+ * disappearing. A quest completes only when every condition holds in the
+ * latest trustworthy observation, and the completion event is stamped with the
+ * observation time of the evidence that satisfied the last condition, so late
+ * processing still lands in the right season and guild. When data is not
+ * trustworthy nothing changes here: the opportunity engine marks the quest
+ * unverifiable.
+ */
+export type Summary = {completed: num, progressed: num, reverted: num, blocked: num, unrewarded: num}
+
+val emptySummary:Summary = {completed: 0, progressed: 0, reverted: 0, blocked: 0, unrewarded: 0}
+
+type Condition = {name: str, satisfied: bool, observationId: str|nil, at: num|nil}
+
+/**
+ * The outcome of weighing a quest against the evidence: its conditions, or a
+ * reason it cannot be settled (the finding vanished for a doubtful reason).
+ */
+type Assessment = {conditions: list<Condition>, blocked: str|nil}
+
+val unmet = fn(name:str):Condition { {name: name, satisfied: false, observationId: nil, at: nil} }
+
+val met = fn(name:str, o:observation.Observation):Condition {
+    {name: name, satisfied: true, observationId: o.id, at: o.observedAt}
+}
+
+val oldestFirst = fn(items:list<observation.Observation>):list<observation.Observation> {
+    items /> reduce([], fn(acc:list<observation.Observation>, o:observation.Observation):list<observation.Observation> { o +: acc })
+}
+
+/**
+ * The earliest observation after the quest was discovered that is complete and
+ * satisfies `holds`.
+ */
+val firstAfter = fn(history:list<observation.Observation>, q:engine.Opportunity, holds:fn<bool, observation.Observation>):observation.Observation|nil {
+    find(oldestFirst(history), fn(o) { o.observedAt > q.discoveredAt && o.complete && holds(o) })
+}
+
+val dependencyCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
+    val holds = fn(o:observation.Observation):bool {
+        match find(evidence.dependenciesIn(o), fn(d) { d.name == q.subject }) {
+            nil => false
+            d => !version.isBelow(d.version, q.target)
+        }
+    }
+    val latest = c.deps.observation
+    val settled = match latest {
+        nil => false
+        o => holds(o)
+    }
+    val first = if (settled) { firstAfter(observation.history(db, q.projectId, "dependency_inventory", c.origin), q, holds) } else { nil }
+    match first {
+        nil => {conditions: [unmet("resolved_at_target")], blocked: nil}
+        o => {conditions: [met("resolved_at_target", o)], blocked: nil}
+    }
+}
+
+val jvmCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
+    val target = string.toInt(q.target) ?? 0
+    val parts:list<{name: str, level: fn<num, evidence.Jvm>}> = [
+        {name: "build_at_target", level: fn(j) { j.build }},
+        {name: "compile_target_at_target", level: fn(j) { j.target }},
+        {name: "runtime_at_target", level: fn(j) { j.runtime }}
+    ]
+    val history = observation.history(db, q.projectId, "jvm_version", c.origin)
+    val latest = c.jvm.observation
+    val conditions = parts /> map(fn(part):Condition {
+        val holds = fn(o:observation.Observation):bool { part.level(evidence.jvmIn(o)) >= target }
+        val nowHolds = match latest {
+            nil => false
+            o => holds(o)
+        }
+        if (!nowHolds) { unmet(part.name) } else {
+            match firstAfter(history, q, holds) {
+                nil => unmet(part.name)
+                o => met(part.name, o)
+            }
+        }
+    })
+    {conditions: conditions, blocked: nil}
+}
+
+val findingCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
+    val absent = fn(o:observation.Observation):bool { find(evidence.findingsIn(o), fn(f) { f.id == q.subject }) == nil }
+    val history = observation.history(db, q.projectId, "static_analysis_finding", c.origin)
+    val latestAbsent = match c.findings.observation {
+        nil => false
+        o => absent(o)
+    }
+    val first = if (latestAbsent) { firstAfter(history, q, absent) } else { nil }
+    match first {
+        nil => {conditions: [unmet("finding_resolved")], blocked: nil}
+        o => {
+            // The last earlier observation that still listed the finding.
+            val before = oldestFirst(history) /> filter(fn(h) { h.observedAt < o.observedAt && !absent(h) })
+            match before {
+                [] => {conditions: [met("finding_resolved", o)], blocked: nil}
+                _ => {
+                    val last = before[len(before) - 1]
+                    val listed = find(evidence.findingsIn(last), fn(f) { f.id == q.subject })
+                    val wasOpen = match listed {
+                        nil => false
+                        f => f.status == "open"
+                    }
+                    if (!wasOpen) {
+                        {conditions: [unmet("finding_resolved")], blocked: "the finding was suppressed before it disappeared"}
+                    } else if (evidence.fingerprintIn(last) != evidence.fingerprintIn(o)) {
+                        {conditions: [unmet("finding_resolved")], blocked: "the analysis configuration changed when the finding disappeared"}
+                    } else {
+                        {conditions: [met("finding_resolved", o)], blocked: nil}
+                    }
+                }
+            }
+        }
+    }
+}
+
+val assess = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
+    if (q.category == "dependency_upgrade") { dependencyCondition(db, q, c) }
+    else if (q.category == "jvm_migration") { jvmCondition(db, q, c) }
+    else { findingCondition(db, q, c) }
+}
+
+val saveConditions = fn(db:sqlite.Database, q:engine.Opportunity, conditions:list<Condition>):nil {
+    conditions /> map(fn(k):nil {
+        sqlite.exec(db,
+            "INSERT INTO opportunity_condition (opportunity_id, name, satisfied, evidence_observation_id, satisfied_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (opportunity_id, name) DO UPDATE SET satisfied = excluded.satisfied, evidence_observation_id = excluded.evidence_observation_id, satisfied_at = excluded.satisfied_at",
+            q.id, k.name, if (k.satisfied) { 1 } else { 0 }, k.observationId, k.at)
+        nil
+    })
+    nil
+}
+
+val latestAt = fn(conditions:list<Condition>):num {
+    conditions /> reduce(0, fn(best:num, k:Condition):num { match k.at { nil => best; t => if (t > best) { t } else { best } } })
+}
+
+val evidenceIds = fn(conditions:list<Condition>):list<str> {
+    conditions /> reduce([], fn(acc:list<str>, k:Condition):list<str> {
+        match k.observationId {
+            nil => acc
+            id => if (contains(acc, id)) { acc } else { acc :+ id }
+        }
+    })
+}
+
+/**
+ * Records the completion event, marks the quest completed and appends the
+ * award in one transaction. Returns false when this accomplishment had already
+ * been recorded, in which case nothing changes.
+ */
+val complete = fn(db:sqlite.Database, q:engine.Opportunity, conditions:list<Condition>, now:num):bool {
+    val occurredAt = latestAt(conditions)
+    val eventId = hash.hex(hash.sha256Of("completed:${q.id}"))
+    tx.transaction(db, fn(d:sqlite.Database):bool {
+        val recorded = sqlite.exec(d, "INSERT OR IGNORE INTO engineering_event (id, opportunity_id, project_id, kind, occurred_at, evidence) VALUES (?, ?, ?, 'completed', ?, ?)",
+            eventId, q.id, q.projectId, occurredAt, json.stringify(evidenceIds(conditions)))
+        if (recorded == 0) { false } else {
+            saveConditions(d, q, conditions)
+            sqlite.exec(d, "UPDATE opportunity SET status = 'completed', updated_at = ? WHERE id = ?", now, q.id)
+            if (q.baseXp > 0) {
+                val guild = portfolio.ownerAt(d, q.projectId, occurredAt) ?? (portfolio.currentOwner(d, q.projectId) ?? "")
+                val seasonId = match season.at(d, occurredAt) {
+                    nil => nil
+                    s => s.id
+                }
+                ledger.appendAward(d, {
+                    eventId: eventId, projectId: q.projectId, guildId: guild, opportunityId: q.id,
+                    rule: q.rule, ruleVersion: q.ruleVersion, baseXp: q.baseXp, seasonId: seasonId, occurredAt: occurredAt
+                })
+            }
+            true
+        }
+    })
+}
+
+/**
+ * Weighs every open quest of a project against the evidence at `now`,
+ * recording condition progress and completing quests whose conditions all hold.
+ * Safe to repeat: a quest completes once and its award is unique per event.
+ */
+export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.defaultPolicy):Summary {
+    val context = evidence.contextFor(db, projectId, origin, now, policy, freshness)
+    val open = engine.forProject(db, projectId, ["available", "partially_satisfied", "unverifiable"])
+    open /> reduce(emptySummary, fn(acc:Summary, q:engine.Opportunity):Summary {
+        val s = if (q.category == "dependency_upgrade") { context.deps } else if (q.category == "jvm_migration") { context.jvm } else { context.findings }
+        if (!evidence.usable(s)) { acc }
+        else {
+            val a = assess(db, q, context)
+            match a.blocked {
+                nil => {
+                    val all = len(a.conditions /> filter(fn(k) { k.satisfied })) == len(a.conditions)
+                    val some = len(a.conditions /> filter(fn(k) { k.satisfied })) > 0
+                    if (all) {
+                        if (complete(db, q, a.conditions, now)) {
+                            if (q.baseXp == 0) { acc + {completed: acc.completed + 1, unrewarded: acc.unrewarded + 1} } else { acc + {completed: acc.completed + 1} }
+                        } else { acc }
+                    } else {
+                        saveConditions(db, q, a.conditions)
+                        if (some && q.status != "partially_satisfied") {
+                            sqlite.exec(db, "UPDATE opportunity SET status = 'partially_satisfied', reason = NULL, updated_at = ? WHERE id = ?", now, q.id)
+                            acc + {progressed: acc.progressed + 1}
+                        } else if (!some && q.status == "partially_satisfied") {
+                            sqlite.exec(db, "UPDATE opportunity SET status = 'available', updated_at = ? WHERE id = ?", now, q.id)
+                            acc + {reverted: acc.reverted + 1}
+                        } else { acc }
+                    }
+                }
+                why => {
+                    saveConditions(db, q, a.conditions)
+                    if (q.status == "unverifiable" && q.reason == why) { acc }
+                    else {
+                        sqlite.exec(db, "UPDATE opportunity SET status = 'unverifiable', reason = ?, updated_at = ? WHERE id = ?", why, now, q.id)
+                        acc + {blocked: acc.blocked + 1}
+                    }
+                }
+            }
+        }
+    })
+}
+
+/**
+ * One full cycle for a project: settle what the evidence supports, then
+ * discover what is newly open. This is the unit collectors and the simulator
+ * run after ingesting observations.
+ */
+export type Cycle = {completion: Summary, discovery: engine.Summary}
+
+export val cycle = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.defaultPolicy):Cycle {
+    {
+        completion: evaluate(db, projectId, origin, now, policy, freshness),
+        discovery: engine.reconcile(db, projectId, origin, now, policy, freshness)
+    }
+}
