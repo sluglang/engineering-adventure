@@ -25,7 +25,7 @@ val seed = fn(d:sqlite.Database, n:str, at:num) {
 
 val award = fn(d:sqlite.Database, n:str, guild:str, xp:num, at:num, season:str|nil):bool {
     seed(d, n, at)
-    ledger.appendAward(d, {eventId: "e$n", projectId: "p1", guildId: guild, opportunityId: "q$n", rule: "dependency.minor", ruleVersion: 1, baseXp: xp, seasonId: season, occurredAt: at})
+    ledger.appendAward(d, {eventId: "e$n", projectId: "p1", guildId: guild, opportunityId: "q$n", rule: "dependency.minor", ruleVersion: 1, baseXp: xp, promoXp: 0, promotions: "[]", seasonId: season, occurredAt: at})
 }
 
 @test
@@ -47,7 +47,7 @@ export val awardsAreIdempotentPerEvent = fn() {
     val d = fresh()
     defer { sqlite.close(d) }
     test.assertTrue(award(d, "1", "g1", 15, day, "s1"))
-    test.assertFalse(ledger.appendAward(d, {eventId: "e1", projectId: "p1", guildId: "g1", opportunityId: "q1", rule: "dependency.minor", ruleVersion: 1, baseXp: 15, seasonId: "s1", occurredAt: day}))
+    test.assertFalse(ledger.appendAward(d, {eventId: "e1", projectId: "p1", guildId: "g1", opportunityId: "q1", rule: "dependency.minor", ruleVersion: 1, baseXp: 15, promoXp: 0, promotions: "[]", seasonId: "s1", occurredAt: day}))
     test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
     test.assertEqual(len(ledger.entries(d, "p1")), 1)
 }

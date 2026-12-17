@@ -1,0 +1,142 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val promo = import("adventure.game.promotion")
+
+val day = 86400000
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    d
+}
+
+val draft = fn(id:str, start:num, end:num):promo.Draft {
+    {
+        id: id, name: "Sale $id", blurb: "Everything must go", cadence: "special", startsAt: start, endsAt: end,
+        multiplierPercent: 200, fixedBonus: nil, theme: nil, art: nil, graceHours: 0,
+        categories: [], rules: [], subjects: [], projects: [], guilds: []
+    }
+}
+
+val target:promo.Target = {category: "jvm_migration", rule: "jvm.lts_migration", subject: "jvm", projectId: "p1", guildId: "g1", baseXp: 200}
+
+@test
+export val promotionsAreValidated = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { promo.create(d, draft("a", 10, 10), 0) }, "promotion")
+    test.assertThrows(fn() { promo.create(d, draft("a", 0, 10) + {multiplierPercent: 100}, 0) }, "promotion")
+    test.assertThrows(fn() { promo.create(d, draft("a", 0, 10) + {fixedBonus: 5}, 0) }, "promotion")
+    test.assertThrows(fn() { promo.create(d, draft("a", 0, 10) + {multiplierPercent: nil}, 0) }, "promotion")
+    test.assertThrows(fn() { promo.create(d, draft("a", 0, 10) + {cadence: "daily"}, 0) }, "promotion")
+    test.assertThrows(fn() { promo.create(d, draft("a", 0, 10) + {name: ""}, 0) }, "promotion")
+    promo.create(d, draft("ok", 0, 10), 0)
+    test.assertEqual(len(promo.all(d)), 1)
+    test.assertEqual((promo.find(d, "ok") as promo.Promotion).multiplierPercent, 200)
+}
+
+@test
+export val doubleXpGivesBonusEqualToBase = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val p = promo.create(d, draft("a", 0, 10 * day), 0)
+    test.assertEqual(promo.bonusOn(p, 200), 200)
+    test.assertEqual((promo.best([p], target, day) as promo.Offer).bonus, 200)
+}
+
+@testWith([5, 150], 3, [15, 150], 8, [7, 150], 4, [1, 150], 1, [1, 120], 0, [15, 300], 30)
+export val multipliersRoundHalfUp = fn(base:num, percent:num):num {
+    val p:promo.Promotion = {
+        id: "x", name: "x", blurb: "x", cadence: "special", theme: nil, art: nil, startsAt: 0, endsAt: 10, graceHours: 0,
+        multiplierPercent: percent, fixedBonus: nil, categories: [], rules: [], subjects: [], projects: [], guilds: [],
+        createdAt: 0, cancelledAt: nil
+    }
+    promo.bonusOn(p, base)
+}
+
+@test
+export val groundAlreadyPaidForNeverEarnsABonus = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val p = promo.create(d, draft("f", 0, 10 * day) + {multiplierPercent: nil, fixedBonus: 25}, 0)
+    test.assertEqual(promo.bonusOn(p, 0), 0)
+    test.assertEqual(promo.best([p], target + {baseXp: 0}, day), nil)
+}
+
+@test
+export val theWindowIsEndExclusiveAndGraceExtendsItOnlyWhenConfigured = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val p = promo.create(d, draft("a", day, 2 * day), 0)
+    test.assertFalse(promo.runsAt(p, day - 1))
+    test.assertTrue(promo.runsAt(p, day))
+    test.assertTrue(promo.runsAt(p, 2 * day - 1))
+    test.assertFalse(promo.runsAt(p, 2 * day))
+    val g = promo.create(d, draft("g", day, 2 * day) + {graceHours: 6}, 0)
+    test.assertTrue(promo.runsAt(g, 2 * day + 5 * 3600000))
+    test.assertFalse(promo.runsAt(g, 2 * day + 6 * 3600000))
+}
+
+@test
+export val cancellingEndsAPromotionAtOnce = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, draft("a", 0, 10 * day) + {graceHours: 24}, 0)
+    test.assertTrue(promo.cancel(d, "a", 3 * day))
+    test.assertFalse(promo.cancel(d, "a", 4 * day))
+    val p = promo.find(d, "a") as promo.Promotion
+    test.assertTrue(promo.runsAt(p, 3 * day - 1))
+    test.assertFalse(promo.runsAt(p, 3 * day))
+    test.assertEqual(promo.upcomingAt([p], -1), [])
+}
+
+@test
+export val filtersNarrowEligibilityAndEmptyMeansAny = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val any = promo.create(d, draft("any", 0, day), 0)
+    test.assertTrue(promo.accepts(any, target))
+    val jvm = promo.create(d, draft("jvm", 0, day) + {rules: ["jvm.lts_migration"]}, 0)
+    test.assertTrue(promo.accepts(jvm, target))
+    test.assertFalse(promo.accepts(jvm, target + {rule: "dependency.patch"}))
+    val spring = promo.create(d, draft("spring", 0, day) + {subjects: ["org.springframework*"]}, 0)
+    test.assertTrue(promo.accepts(spring, target + {subject: "org.springframework.boot:spring-boot-starter-web"}))
+    test.assertFalse(promo.accepts(spring, target + {subject: "ch.qos.logback:logback-classic"}))
+    val exact = promo.create(d, draft("exact", 0, day) + {subjects: ["jvm"]}, 0)
+    test.assertTrue(promo.accepts(exact, target))
+    val guild = promo.create(d, draft("guild", 0, day) + {guilds: ["g2"]}, 0)
+    test.assertFalse(promo.accepts(guild, target))
+    test.assertTrue(promo.accepts(guild, target + {guildId: "g2"}))
+    val proj = promo.create(d, draft("proj", 0, day) + {projects: ["p9"], categories: ["jvm_migration"]}, 0)
+    test.assertFalse(promo.accepts(proj, target))
+}
+
+@test
+export val onlyTheSingleBestPromotionAppliesWithDeterministicTies = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val double = promo.create(d, draft("b-double", 2 * day, 9 * day), 0)
+    val triple = promo.create(d, draft("a-triple", 3 * day, 9 * day) + {multiplierPercent: 300}, 0)
+    val fixed = promo.create(d, draft("c-fixed", 1 * day, 9 * day) + {multiplierPercent: nil, fixedBonus: 100}, 0)
+    val offer = promo.best([double, triple, fixed], target, 4 * day) as promo.Offer
+    test.assertEqual(offer.promotion.id, "a-triple")
+    test.assertEqual(offer.bonus, 400)
+    // Equal bonus: the earlier start wins, then the lower id.
+    val tieA = promo.create(d, draft("t2", 2 * day, 9 * day) + {multiplierPercent: nil, fixedBonus: 50}, 0)
+    val tieB = promo.create(d, draft("t1", 2 * day, 9 * day) + {multiplierPercent: nil, fixedBonus: 50}, 0)
+    val tieC = promo.create(d, draft("t0", 3 * day, 9 * day) + {multiplierPercent: nil, fixedBonus: 50}, 0)
+    test.assertEqual((promo.best([tieA, tieB, tieC], target, 4 * day) as promo.Offer).promotion.id, "t1")
+    test.assertEqual(promo.best([double], target, 0), nil)
+}
+
+@test
+export val rewardLabelsReadNaturally = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual(promo.rewardLabel(promo.create(d, draft("a", 0, 1), 0)), "2x XP")
+    test.assertEqual(promo.rewardLabel(promo.create(d, draft("b", 0, 1) + {multiplierPercent: 150}, 0)), "1.5x XP")
+    test.assertEqual(promo.rewardLabel(promo.create(d, draft("c", 0, 1) + {multiplierPercent: 125}, 0)), "1.25x XP")
+    test.assertEqual(promo.rewardLabel(promo.create(d, draft("d", 0, 1) + {multiplierPercent: 105}, 0)), "1.05x XP")
+    test.assertEqual(promo.rewardLabel(promo.create(d, draft("e", 0, 1) + {multiplierPercent: nil, fixedBonus: 25}, 0)), "+25 XP")
+}

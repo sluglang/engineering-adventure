@@ -13,6 +13,7 @@ val evidence = import("adventure.opportunity.evidence")
 val engine = import("adventure.opportunity.engine")
 val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
+val promotion = import("adventure.game.promotion")
 
 /**
  * Completion: settles quests from evidence and awards XP once. See
@@ -187,9 +188,18 @@ val complete = fn(db:sqlite.Database, q:engine.Opportunity, conditions:list<Cond
                     nil => nil
                     s => s.id
                 }
+                // The single best promotion running at the event time, judged on
+                // the guild that owned the project then.
+                val offer = promotion.best(promotion.all(d), {
+                    category: q.category, rule: q.rule, subject: q.subject, projectId: q.projectId,
+                    guildId: guild, baseXp: q.baseXp
+                }, occurredAt)
+                val bonus:num = match offer { nil => 0; o => o.bonus }
+                val applied:str = match offer { nil => "[]"; o => promotion.record(o) }
                 ledger.appendAward(d, {
                     eventId: eventId, projectId: q.projectId, guildId: guild, opportunityId: q.id,
-                    rule: q.rule, ruleVersion: q.ruleVersion, baseXp: q.baseXp, seasonId: seasonId, occurredAt: occurredAt
+                    rule: q.rule, ruleVersion: q.ruleVersion, baseXp: q.baseXp, promoXp: bonus, promotions: applied,
+                    seasonId: seasonId, occurredAt: occurredAt
                 })
             }
             true

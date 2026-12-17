@@ -378,3 +378,133 @@ export val unrewardedCompletionsStillAppearAttributedByOwnershipHistory = fn() {
     test.assertEqual(feed[0].guildName, "Claims")
     test.assertEqual(feed[1].guildName, "Underwriting")
 }
+
+val promo = import("adventure.game.promotion")
+
+val sale = fn(id:str, start:num, end:num):promo.Draft {
+    {
+        id: id, name: "JVM Extravaganza", blurb: "Double XP on LTS migrations", cadence: "weekly", startsAt: start, endsAt: end,
+        multiplierPercent: 200, fixedBonus: nil, theme: nil, art: nil, graceHours: 0,
+        categories: [], rules: ["jvm.lts_migration"], subjects: [], projects: [], guilds: []
+    }
+}
+
+// Scenario B: a promotional reward is recorded as base plus promotional XP.
+@test
+export val scenarioBPromotionalRewardIsRecordedSeparately = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, sale("jvm", 0, 5 * day), 0)
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    val q = engine.find(d, "p1:jvm") as engine.Opportunity
+    val open = promo.best(promo.all(d), {category: q.category, rule: q.rule, subject: q.subject, projectId: "p1", guildId: "g1", baseXp: q.baseXp}, 2500) as promo.Offer
+    test.assertEqual(q.baseXp, 200)
+    test.assertEqual(open.bonus, 200)
+    observe(d, "jvm_version", 3000, jvm("21", "21", "21"))
+    cycle(d, 3500)
+    val entry = ledger.entries(d, "p1")[0]
+    test.assertEqual(entry.baseXp, 200)
+    test.assertEqual(entry.promoXp, 200)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 400)
+    test.assertEqual(ledger.guildSeasonXp(d, "g1", "s1"), 400)
+    test.assertTrue(entry.promotions != "[]")
+    cycle(d, 3600)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 400)
+}
+
+// Scenario C: an expired promotion removes only the bonus.
+@test
+export val scenarioCExpiryRemovesTheBonusAndTouchesNothingElse = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, sale("jvm", 0, 3000), 0)
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 2200, inventory("3.2.12"))
+    cycle(d, 2300)
+    val q = engine.find(d, "p1:jvm") as engine.Opportunity
+    val target:promo.Target = {category: q.category, rule: q.rule, subject: q.subject, projectId: "p1", guildId: "g1", baseXp: q.baseXp}
+    test.assertEqual((promo.best(promo.all(d), target, 2500) as promo.Offer).bonus, 200)
+    test.assertEqual(promo.best(promo.all(d), target, 3000), nil)
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 200)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+    // A completion after expiry earns base XP only.
+    observe(d, "jvm_version", 4000, jvm("21", "21", "21"))
+    cycle(d, 4500)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 215)
+}
+
+@test
+export val eligibilityUsesTheEvidenceTimeNotTheProcessingTime = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, sale("jvm", 0, 3000), 0)
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    observe(d, "jvm_version", 2500, jvm("21", "21", "21"))
+    // Processed after the promotion ended, but the work happened inside it.
+    cycle(d, 3800)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 400)
+}
+
+@test
+export val workUnderwayBeforeThePromotionStartedStillEarnsIt = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    promo.create(d, sale("jvm", 2500, 9000), 2400)
+    observe(d, "jvm_version", 3000, jvm("21", "21", "21"))
+    cycle(d, 3500)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 400)
+}
+
+@test
+export val graceHoursExtendThePromotionWindowWhenConfigured = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, sale("jvm", 0, 3000) + {graceHours: 1}, 0)
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    observe(d, "jvm_version", 3000 + 1800000, jvm("21", "21", "21"))
+    cycle(d, 3000 + 1900000)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 400)
+}
+
+@test
+export val aPromotionForAnotherGuildDoesNotApplyAndOnlyTheBestAppliesWhenSeveralDo = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, sale("other", 0, 9000) + {multiplierPercent: 500, guilds: ["g2"]}, 0)
+    promo.create(d, sale("two", 0, 9000), 0)
+    promo.create(d, sale("three", 0, 9000) + {multiplierPercent: 300}, 0)
+    observe(d, "jvm_version", 1000, jvm("17", "17", "17"))
+    cycle(d, 2000)
+    observe(d, "jvm_version", 3000, jvm("21", "21", "21"))
+    cycle(d, 3500)
+    val entry = ledger.entries(d, "p1")[0]
+    test.assertEqual(entry.promoXp, 400)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 600)
+}
+
+@test
+export val noBonusIsPaidOnGroundAlreadyRewarded = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    promo.create(d, {
+        id: "all", name: "Everything", blurb: "x", cadence: "special", startsAt: 0, endsAt: 99999, multiplierPercent: nil, fixedBonus: 50,
+        theme: nil, art: nil, graceHours: 0, categories: [], rules: [], subjects: [], projects: [], guilds: []
+    }, 0)
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    observe(d, "dependency_inventory", 4000, inventory("3.1.12"))
+    cycle(d, 4500)
+    observe(d, "dependency_inventory", 5000, inventory("3.2.12"))
+    cycle(d, 5500)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 65)
+    test.assertEqual(len(ledger.entries(d, "p1")), 1)
+}

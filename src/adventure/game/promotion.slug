@@ -1,0 +1,226 @@
+val sqlite = import("slug.db.sqlite")
+val {div} = import("slug.math")
+val json = import("slug.fmt.json")
+val string = import("slug.string")
+val {map, filter, reduce, contains} = import("slug.std")
+
+/**
+ * Promotions: temporary incentives that add XP to selected improvements. See
+ * docs/decisions/2026-12-16-promotions-and-bonus-xp.md.
+ *
+ * A promotion is data created by a Game Master. It is never edited once made,
+ * only cancelled (which ends it at that moment). A completion earns the single
+ * best eligible promotion, judged at the completion event time, never at
+ * discovery time. Rewards are whole numbers: a multiplier is held as a percent
+ * and rounds half up, so the same inputs always give the same bonus.
+ */
+export type Promotion = {
+    id: str, name: str, blurb: str, cadence: str, theme: str|nil, art: str|nil,
+    startsAt: num, endsAt: num, graceHours: num,
+    multiplierPercent: num|nil, fixedBonus: num|nil,
+    categories: list<str>, rules: list<str>, subjects: list<str>, projects: list<str>, guilds: list<str>,
+    createdAt: num, cancelledAt: num|nil
+}
+
+/**
+ * What is being rewarded: the quest, where it is, and who owns the project.
+ */
+export type Target = {
+    category: str, rule: str, subject: str, projectId: str, guildId: str|nil, baseXp: num
+}
+
+/**
+ * The winning promotion for a target and the extra XP it gives.
+ */
+export type Offer = {promotion: Promotion, bonus: num}
+
+export type Draft = {
+    id: str, name: str, blurb: str, cadence: str, startsAt: num, endsAt: num,
+    multiplierPercent: num|nil, fixedBonus: num|nil,
+    theme: str|nil, art: str|nil, graceHours: num,
+    categories: list<str>, rules: list<str>, subjects: list<str>, projects: list<str>, guilds: list<str>
+}
+
+type Row = {
+    id: str, name: str, blurb: str, cadence: str, theme: str|nil, art: str|nil,
+    starts_at: num, ends_at: num, grace_hours: num,
+    multiplier_percent: num|nil, fixed_bonus: num|nil,
+    categories: str, rules: str, subjects: str, projects: str, guilds: str,
+    created_at: num, cancelled_at: num|nil
+}
+
+val hour:num = 3600000
+
+val columns = "id, name, blurb, cadence, theme, art, starts_at, ends_at, grace_hours, multiplier_percent, fixed_bonus, categories, rules, subjects, projects, guilds, created_at, cancelled_at"
+
+val invalid = fn(msg:str):never { throw {type: "promotion", msg: msg} }
+
+val listOf = fn(text:str):list<str> { json.parse(text) as list<str> }
+
+val toPromotion = fn(r:Row):Promotion {
+    {
+        id: r.id, name: r.name, blurb: r.blurb, cadence: r.cadence, theme: r.theme, art: r.art,
+        startsAt: r.starts_at, endsAt: r.ends_at, graceHours: r.grace_hours,
+        multiplierPercent: r.multiplier_percent, fixedBonus: r.fixed_bonus,
+        categories: listOf(r.categories), rules: listOf(r.rules), subjects: listOf(r.subjects),
+        projects: listOf(r.projects), guilds: listOf(r.guilds),
+        createdAt: r.created_at, cancelledAt: r.cancelled_at
+    }
+}
+
+export val cadences:list<str> = ["weekly", "monthly", "special"]
+
+/**
+ * Creates a promotion. It needs a window and exactly one reward: a multiplier
+ * in percent above 100 (200 is double XP) or a fixed bonus.
+ */
+export val create = fn(db:sqlite.Database, d:Draft, now:num):Promotion {
+    if (len(d.name) == 0 || len(d.blurb) == 0) { invalid("a promotion needs a name and flyer copy") }
+    if (!contains(cadences, d.cadence)) { invalid("cadence must be weekly, monthly or special") }
+    if (d.startsAt >= d.endsAt) { invalid("a promotion must end after it starts") }
+    if (d.graceHours < 0) { invalid("grace hours cannot be negative") }
+    if ((d.multiplierPercent == nil) == (d.fixedBonus == nil)) { invalid("give exactly one of a multiplier or a fixed bonus") }
+    match d.multiplierPercent { m:num => if (m <= 100 || m != int(m)) { invalid("a multiplier must be a whole percent above 100") }; _ => nil }
+    match d.fixedBonus { b:num => if (b <= 0 || b != int(b)) { invalid("a fixed bonus must be a positive whole number") }; _ => nil }
+    sqlite.exec(db,
+        "INSERT INTO promotion (id, name, blurb, cadence, theme, art, starts_at, ends_at, grace_hours, multiplier_percent, fixed_bonus, categories, rules, subjects, projects, guilds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        d.id, d.name, d.blurb, d.cadence, d.theme, d.art, d.startsAt, d.endsAt, d.graceHours, d.multiplierPercent, d.fixedBonus,
+        json.stringify(d.categories), json.stringify(d.rules), json.stringify(d.subjects), json.stringify(d.projects), json.stringify(d.guilds), now)
+    {
+        id: d.id, name: d.name, blurb: d.blurb, cadence: d.cadence, theme: d.theme, art: d.art,
+        startsAt: d.startsAt, endsAt: d.endsAt, graceHours: d.graceHours,
+        multiplierPercent: d.multiplierPercent, fixedBonus: d.fixedBonus,
+        categories: d.categories, rules: d.rules, subjects: d.subjects, projects: d.projects, guilds: d.guilds,
+        createdAt: now, cancelledAt: nil
+    }
+}
+
+/**
+ * Ends a promotion at `now`. Awards already made are not touched. Returns
+ * false if it was already cancelled or does not exist.
+ */
+export val cancel = fn(db:sqlite.Database, id:str, now:num):bool {
+    sqlite.exec(db, "UPDATE promotion SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL", now, id) == 1
+}
+
+export val all = fn(db:sqlite.Database):list<Promotion> {
+    (sqlite.query(db, "SELECT $columns FROM promotion ORDER BY starts_at, id") as list<Row>) /> map(toPromotion)
+}
+
+export val find = fn(db:sqlite.Database, id:str):Promotion|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM promotion WHERE id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toPromotion(r)
+        _ => nil
+    }
+}
+
+/**
+ * The instant a promotion stops earning: its end plus any configured grace
+ * period, or the moment it was cancelled if that is sooner.
+ */
+export val closesAt = fn(p:Promotion):num {
+    val planned = p.endsAt + p.graceHours * hour
+    match p.cancelledAt {
+        c:num => if (c < planned) { c } else { planned }
+        _ => planned
+    }
+}
+
+/**
+ * Whether the promotion is running at `at` (its window, grace included).
+ */
+export val runsAt = fn(p:Promotion, at:num):bool { p.startsAt <= at && at < closesAt(p) }
+
+/**
+ * Promotions that have not started and are not cancelled, soonest first.
+ */
+export val upcomingAt = fn(promotions:list<Promotion>, at:num):list<Promotion> {
+    promotions /> filter(fn(p:Promotion):bool { p.startsAt > at && p.cancelledAt == nil })
+}
+
+export val activeAt = fn(promotions:list<Promotion>, at:num):list<Promotion> {
+    promotions /> filter(fn(p:Promotion):bool { runsAt(p, at) })
+}
+
+val matchesSubject = fn(patterns:list<str>, subject:str):bool {
+    len(patterns /> filter(fn(pattern:str):bool {
+        if (len(pattern) > 0 && pattern[len(pattern) - 1:len(pattern)] == "*") {
+            val prefix = pattern[0:len(pattern) - 1]
+            len(subject) >= len(prefix) && subject[0:len(prefix)] == prefix
+        } else { pattern == subject }
+    })) > 0
+}
+
+val anyOr = fn(allowed:list<str>, value:str):bool { len(allowed) == 0 || contains(allowed, value) }
+
+/**
+ * Whether a promotion's filters accept a target. Empty filters accept
+ * anything. This does not look at time.
+ */
+export val accepts = fn(p:Promotion, t:Target):bool {
+    anyOr(p.categories, t.category) && anyOr(p.rules, t.rule)
+        && (len(p.subjects) == 0 || matchesSubject(p.subjects, t.subject))
+        && anyOr(p.projects, t.projectId)
+        && (len(p.guilds) == 0 || (t.guildId != nil && contains(p.guilds, t.guildId ?? "")))
+}
+
+/**
+ * The extra XP a promotion gives on `baseXp`. A quest worth nothing earns
+ * nothing, so a promotion can never pay for ground already rewarded. A
+ * multiplier rounds half up.
+ */
+export val bonusOn = fn(p:Promotion, baseXp:num):num {
+    if (baseXp <= 0) { 0 }
+    else {
+        match p.fixedBonus {
+            b:num => b
+            _ => div((baseXp * ((p.multiplierPercent ?? 100) - 100) + 50), 100)
+        }
+    }
+}
+
+/**
+ * The single best promotion for a target at time `at`: the largest bonus,
+ * then the earliest start, then the lowest id. Promotions do not stack. Nil
+ * when nothing eligible adds XP.
+ */
+export val best = fn(promotions:list<Promotion>, t:Target, at:num):Offer|nil {
+    val offers = promotions /> filter(fn(p:Promotion):bool { runsAt(p, at) && accepts(p, t) })
+        /> map(fn(p:Promotion):Offer { {promotion: p, bonus: bonusOn(p, t.baseXp)} })
+        /> filter(fn(o:Offer):bool { o.bonus > 0 })
+    offers /> reduce(nil, fn(winner:Offer|nil, o:Offer):Offer|nil {
+        match winner {
+            w:Offer => if (o.bonus > w.bonus
+                || (o.bonus == w.bonus && (o.promotion.startsAt < w.promotion.startsAt
+                    || (o.promotion.startsAt == w.promotion.startsAt && o.promotion.id < w.promotion.id)))) { o } else { w }
+            _ => o
+        }
+    })
+}
+
+/**
+ * The promotion and terms to store on a ledger entry, so the result is
+ * reproducible without the promotion row.
+ */
+export val record = fn(o:Offer):str {
+    json.stringify([{
+        id: o.promotion.id, name: o.promotion.name, bonus: o.bonus,
+        multiplierPercent: o.promotion.multiplierPercent, fixedBonus: o.promotion.fixedBonus
+    }])
+}
+
+/**
+ * "2x XP", "+25 XP" or "1.5x XP", for flyers.
+ */
+export val rewardLabel = fn(p:Promotion):str {
+    match p.fixedBonus {
+        b:num => "+$b XP"
+        _ => {
+            val m = p.multiplierPercent ?? 100
+            if (m % 100 == 0) { "${div(m, 100)}x XP" }
+            else if (m % 10 == 0) { "${div(m, 100)}.${div(m % 100, 10)}x XP" }
+            else { "${div(m, 100)}.${if (m % 100 < 10) { "0" } else { "" }}${m % 100}x XP" }
+        }
+    }
+}

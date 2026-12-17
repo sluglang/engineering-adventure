@@ -1,6 +1,6 @@
 # Promotions, Bonus XP and the Trading Post
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

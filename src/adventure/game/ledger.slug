@@ -15,29 +15,30 @@ val {map} = import("slug.std")
 export type Entry = {
     id: num, entry: str, eventId: str|nil, projectId: str, guildId: str,
     opportunityId: str|nil, rule: str|nil, ruleVersion: num|nil,
-    baseXp: num, promoXp: num, seasonId: str|nil, occurredAt: num,
+    baseXp: num, promoXp: num, promotions: str, seasonId: str|nil, occurredAt: num,
     corrects: num|nil, reason: str|nil, recordedBy: str|nil
 }
 
 export type Award = {
     eventId: str, projectId: str, guildId: str, opportunityId: str,
-    rule: str, ruleVersion: num, baseXp: num, seasonId: str|nil, occurredAt: num
+    rule: str, ruleVersion: num, baseXp: num, promoXp: num, promotions: str,
+    seasonId: str|nil, occurredAt: num
 }
 
 type Row = {
     id: num, entry: str, event_id: str|nil, project_id: str, guild_id: str,
     opportunity_id: str|nil, rule: str|nil, rule_version: num|nil,
-    base_xp: num, promo_xp: num, season_id: str|nil, occurred_at: num,
+    base_xp: num, promo_xp: num, promotions: str, season_id: str|nil, occurred_at: num,
     corrects: num|nil, reason: str|nil, recorded_by: str|nil
 }
 
-val columns = "id, entry, event_id, project_id, guild_id, opportunity_id, rule, rule_version, base_xp, promo_xp, season_id, occurred_at, corrects, reason, recorded_by"
+val columns = "id, entry, event_id, project_id, guild_id, opportunity_id, rule, rule_version, base_xp, promo_xp, promotions, season_id, occurred_at, corrects, reason, recorded_by"
 
 val toEntry = fn(r:Row):Entry {
     {
         id: r.id, entry: r.entry, eventId: r.event_id, projectId: r.project_id, guildId: r.guild_id,
         opportunityId: r.opportunity_id, rule: r.rule, ruleVersion: r.rule_version,
-        baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id, occurredAt: r.occurred_at,
+        baseXp: r.base_xp, promoXp: r.promo_xp, promotions: r.promotions, seasonId: r.season_id, occurredAt: r.occurred_at,
         corrects: r.corrects, reason: r.reason, recordedBy: r.recorded_by
     }
 }
@@ -51,8 +52,8 @@ val invalid = fn(msg:str):never { throw {type: "ledger", msg: msg} }
 export val appendAward = fn(db:sqlite.Database, a:Award):bool {
     if (a.baseXp <= 0) { invalid("an award must be positive; zero-value completions are not recorded") }
     sqlite.exec(db,
-        "INSERT OR IGNORE INTO xp_ledger (entry, event_id, project_id, guild_id, opportunity_id, rule, rule_version, base_xp, season_id, occurred_at) VALUES ('award', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        a.eventId, a.projectId, a.guildId, a.opportunityId, a.rule, a.ruleVersion, a.baseXp, a.seasonId, a.occurredAt) == 1
+        "INSERT OR IGNORE INTO xp_ledger (entry, event_id, project_id, guild_id, opportunity_id, rule, rule_version, base_xp, promo_xp, promotions, season_id, occurred_at) VALUES ('award', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        a.eventId, a.projectId, a.guildId, a.opportunityId, a.rule, a.ruleVersion, a.baseXp, a.promoXp, a.promotions, a.seasonId, a.occurredAt) == 1
 }
 
 /**
