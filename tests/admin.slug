@@ -1,0 +1,168 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val access = import("adventure.admin.access")
+val audit = import("adventure.admin.audit")
+val ops = import("adventure.admin.operations")
+val promo = import("adventure.game.promotion")
+val seasons = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+val engine = import("adventure.opportunity.engine")
+val applicability = import("adventure.intelligence.applicability")
+val policyModule = import("adventure.policy.policy")
+
+val key = "0123456789abcdef0123456789abcdef"
+val settings:access.Settings = {key: key, secureCookie: false, failDelayMs: 0}
+val policy = policyModule.defaults()
+val by:ops.By = {actor: "Morgan", now: 5000, wall: 9000}
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    d
+}
+
+val quest = fn(d:sqlite.Database, id:str, status:str, rule:str, xp:num) {
+    sqlite.exec(d, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at) VALUES (?, ?, 1, 'p1', 'dependency_upgrade', ?, 'minor', ?, ?, ?, 1, '1', '2', 0, 0)", id, id, id, status, xp, rule)
+}
+
+val draft:promo.Draft = {
+    id: "", name: "Sale", blurb: "Buy now", cadence: "special", startsAt: 1000, endsAt: 9000,
+    multiplierPercent: 200, fixedBonus: nil, theme: nil, art: nil, graceHours: 0,
+    categories: [], rules: [], subjects: [], projects: [], guilds: []
+}
+
+val actions = fn(d:sqlite.Database):list<str> {
+    val rows = sqlite.query(d, "SELECT action FROM admin_audit ORDER BY id") as list<{action: str}>
+    rows /> std.map(fn(r) { r.action })
+}
+
+val std = import("slug.std")
+
+@test
+export val theOfficeStaysClosedWithoutAKeyOrOnAnOpenAddressWithoutHttps = fn() {
+    test.assertEqual(access.settingsFor(nil, "127.0.0.1", false), nil)
+    test.assertEqual(access.settingsFor("", "127.0.0.1", false), nil)
+    test.assertEqual(access.settingsFor(key, "0.0.0.0", false), nil)
+    test.assertFalse((access.settingsFor(key, "127.0.0.1", false) as access.Settings).secureCookie)
+    test.assertTrue((access.settingsFor(key, "0.0.0.0", true) as access.Settings).secureCookie)
+    test.assertThrows(fn() { access.settingsFor("short", "127.0.0.1", false) }, "config")
+    test.assertEqual(len(access.newKey()), 48)
+}
+
+@test
+export val signInNeedsTheKeyAndAName = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual(access.signIn(d, settings, "wrong", "Morgan", 0), nil)
+    test.assertEqual(access.signIn(d, settings, key, "   ", 0), nil)
+    val s = access.signIn(d, settings, key, " Morgan ", 0) as access.SignedIn
+    test.assertEqual(s.session.actor, "Morgan")
+    test.assertEqual((access.sessionFor(d, settings, s.token, 1) as access.Session).csrf, s.session.csrf)
+    // Only the hash is stored.
+    val rows = sqlite.query(d, "SELECT token_hash FROM admin_session") as list<{token_hash: str}>
+    test.assertTrue(rows[0].token_hash != s.token)
+}
+
+@test
+export val sessionsExpireSignOutAndDieWithTheKey = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = access.signIn(d, settings, key, "Morgan", 0) as access.SignedIn
+    test.assertEqual(access.sessionFor(d, settings, s.token, access.sessionMs), nil)
+    test.assertEqual(access.sessionFor(d, settings + {key: "ffffffffffffffffffffffffffffffff"}, s.token, 1), nil)
+    test.assertEqual(access.sessionFor(d, settings, "forged", 1), nil)
+    access.signOut(d, s.token)
+    test.assertEqual(access.sessionFor(d, settings, s.token, 1), nil)
+}
+
+@test
+export val theAuditLogCannotBeChanged = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    audit.record(d, "Morgan", "x", "y", {a: 1}, 5)
+    test.assertThrows(fn() { sqlite.exec(d, "UPDATE admin_audit SET actor = 'someone else'") })
+    test.assertThrows(fn() { sqlite.exec(d, "DELETE FROM admin_audit") })
+    test.assertEqual(audit.recent(d)[0].actor, "Morgan")
+}
+
+@test
+export val previewShowsWhatADraftAddsBeyondRunningPromotions = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    quest(d, "q1", "available", "dependency.minor", 15)
+    quest(d, "q2", "available", "dependency.major", 50)
+    quest(d, "q3", "completed", "dependency.major", 50)
+    val first = ops.preview(d, policy, draft, 5000)
+    test.assertEqual(len(first.items), 2)
+    test.assertEqual(first.extraXp, 65)
+    test.assertEqual(len(promo.all(d)), 0)
+    ops.createPromotion(d, policy, draft + {rules: ["dependency.major"]}, by)
+    test.assertEqual(ops.preview(d, policy, draft, 5000).extraXp, 15)
+}
+
+@test
+export val promotionsAreCreatedAndCancelledWithAnAuditTrail = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val made = ops.createPromotion(d, policy, draft, by)
+    test.assertThrows(fn() { ops.createPromotion(d, policy, draft + {rules: ["no.such.rule"]}, by) }, "admin")
+    test.assertThrows(fn() { ops.createPromotion(d, policy, draft + {guilds: ["nope"]}, by) }, "admin")
+    test.assertThrows(fn() { ops.createPromotion(d, policy, draft + {endsAt: 0}, by) }, "promotion")
+    ops.cancelPromotion(d, made.id, by)
+    test.assertThrows(fn() { ops.cancelPromotion(d, made.id, by) }, "admin")
+    test.assertEqual(actions(d), ["promotion.create", "promotion.cancel"])
+    test.assertEqual(audit.recent(d)[0].at, 9000)
+}
+
+@test
+export val seasonsAndDeclarationsAreAudited = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = ops.createSeason(d, "Season I", 0, 10000, by)
+    test.assertThrows(fn() { ops.createSeason(d, "Overlap", 5000, 20000, by) }, "season")
+    ops.closeSeason(d, s.id, by)
+    test.assertThrows(fn() { ops.closeSeason(d, "nope", by) }, "admin")
+    ops.declareNotApplicable(d, "p1", "jvm_version", "Python", by)
+    test.assertThrows(fn() { ops.declareNotApplicable(d, "nope", "jvm_version", "x", by) }, "admin")
+    test.assertTrue(applicability.isNotApplicable(d, "p1", "jvm_version"))
+    ops.clearNotApplicable(d, "p1", "jvm_version", by)
+    test.assertThrows(fn() { ops.clearNotApplicable(d, "p1", "jvm_version", by) }, "admin")
+    // Refused changes leave no record.
+    test.assertEqual(actions(d), ["season.create", "season.close", "applicability.declare", "applicability.clear"])
+}
+
+@test
+export val awardsCanBeCorrectedButNeverBelowZero = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    quest(d, "q1", "completed", "dependency.minor", 15)
+    sqlite.exec(d, "INSERT INTO engineering_event (id, opportunity_id, project_id, kind, occurred_at, evidence) VALUES ('e1', 'q1', 'p1', 'completed', 100, '[]')")
+    ledger.appendAward(d, {eventId: "e1", projectId: "p1", guildId: "g1", opportunityId: "q1", rule: "dependency.minor", ruleVersion: 1, baseXp: 15, promoXp: 15, promotions: "[]", seasonId: nil, occurredAt: 100})
+    val id = ledger.entries(d, "p1")[0].id
+    test.assertThrows(fn() { ops.adjustAward(d, id, -31, "too much", by) }, "admin")
+    ops.adjustAward(d, id, -20, "bonus awarded in error", by)
+    test.assertThrows(fn() { ops.adjustAward(d, id, -11, "again", by) }, "admin")
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 10)
+    test.assertThrows(fn() { ops.adjustAward(d, ledger.entries(d, "p1")[1].id, 5, "x", by) }, "admin")
+    test.assertEqual(actions(d), ["ledger.adjust"])
+}
+
+@test
+export val onlyUnverifiableQuestsCanBeDismissedAndNothingIsAwarded = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    quest(d, "q1", "unverifiable", "dependency.minor", 15)
+    quest(d, "q2", "available", "dependency.minor", 15)
+    test.assertThrows(fn() { ops.dismissQuest(d, "q2", "no", by) }, "admin")
+    test.assertThrows(fn() { ops.dismissQuest(d, "q1", "", by) }, "admin")
+    ops.dismissQuest(d, "q1", "scanner was reconfigured", by)
+    val q = engine.find(d, "q1") as engine.Opportunity
+    test.assertEqual(q.status, "withdrawn")
+    test.assertEqual(q.reason, "dismissed by Morgan: scanner was reconfigured")
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    test.assertEqual(actions(d), ["quest.dismiss"])
+}

@@ -1,0 +1,20 @@
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val {map} = import("slug.std")
+
+/**
+ * The record of what Game Masters changed. Append-only (the schema rejects
+ * updates and deletes). The actor is the name the person gave when signing in:
+ * with one shared key it is a claim, not proof of identity.
+ */
+export type Entry = {id: num, at: num, actor: str, action: str, subject: str, details: str}
+
+export val record = fn(db:sqlite.Database, actor:str, action:str, subject:str, details:map<str, any>, at:num):nil {
+    sqlite.exec(db, "INSERT INTO admin_audit (at, actor, action, subject, details) VALUES (?, ?, ?, ?, ?)",
+        at, actor, action, subject, json.stringify(details))
+    nil
+}
+
+export val recent = fn(db:sqlite.Database, limit:num = 100):list<Entry> {
+    sqlite.query(db, "SELECT id, at, actor, action, subject, details FROM admin_audit ORDER BY id DESC LIMIT ?", limit) as list<Entry>
+}

@@ -1,0 +1,68 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val hash = import("slug.crypto.hash")
+val secure = import("slug.random.secure")
+
+/**
+ * Who may enter the Game Master's Office. See
+ * docs/decisions/2026-12-16-game-master-access-and-audit.md.
+ *
+ * One long key from configuration; signing in creates a session whose random
+ * token lives in a cookie and is stored only as a hash. A session ends when it
+ * expires, when its owner signs out, or when the key changes. Session times are
+ * real (wall clock) times, unlike the game's clock.
+ */
+export type Settings = {key: str, secureCookie: bool, failDelayMs: num}
+
+export type Session = {actor: str, csrf: str, expiresAt: num}
+
+export type SignedIn = {token: str, session: Session}
+
+export val sessionMs:num = 8 * 3600000
+
+export val minKeyLength:num = 32
+
+val digest = fn(text:str):str { hash.hex(hash.sha256Of(text)) }
+
+/**
+ * Settings for the Office, or nil when it must stay closed: no key, or a
+ * listen address reachable by others without a declared HTTPS proxy. A key
+ * that is too short is an error, never silently accepted.
+ */
+export val settingsFor = fn(key:str|nil, host:str, behindHttps:bool):Settings|nil {
+    if (key == nil || len(key ?? "") == 0) { return nil }
+    val secret = key as str
+    if (len(secret) < minKeyLength) { throw {type: "config", msg: "adventure.game_master_key must be at least $minKeyLength characters"} }
+    val loopback = host == "127.0.0.1" || host == "::1" || host == "localhost"
+    if (!loopback && !behindHttps) { return nil }
+    {key: secret, secureCookie: behindHttps, failDelayMs: 1000}
+}
+
+export val newKey = fn():str { secure.token(24) }
+
+/**
+ * A session for someone presenting the right key and a name, or nil.
+ */
+export val signIn = fn(db:sqlite.Database, settings:Settings, given:str, name:str, now:num):SignedIn|nil {
+    val actor = string.trim(name)
+    if (len(actor) == 0 || len(actor) > 60 || digest(given) != digest(settings.key)) { return nil }
+    sqlite.exec(db, "DELETE FROM admin_session WHERE expires_at <= ?", now)
+    val token = secure.token(32)
+    val session = {actor: actor, csrf: secure.token(16), expiresAt: now + sessionMs}
+    sqlite.exec(db, "INSERT INTO admin_session (token_hash, actor, csrf, key_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)",
+        digest(token), session.actor, session.csrf, digest(settings.key), now, session.expiresAt)
+    {token: token, session: session}
+}
+
+export val sessionFor = fn(db:sqlite.Database, settings:Settings, token:str, now:num):Session|nil {
+    val rows = sqlite.query(db, "SELECT actor, csrf, expires_at FROM admin_session WHERE token_hash = ? AND key_hash = ? AND expires_at > ?", digest(token), digest(settings.key), now) as list<{actor: str, csrf: str, expires_at: num}>
+    match rows {
+        [r, ..._] => {actor: r.actor, csrf: r.csrf, expiresAt: r.expires_at}
+        _ => nil
+    }
+}
+
+export val signOut = fn(db:sqlite.Database, token:str):nil {
+    sqlite.exec(db, "DELETE FROM admin_session WHERE token_hash = ?", digest(token))
+    nil
+}

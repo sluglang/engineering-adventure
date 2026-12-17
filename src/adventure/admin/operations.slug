@@ -1,0 +1,144 @@
+val sqlite = import("slug.db.sqlite")
+val secure = import("slug.random.secure")
+val {map, filter, reduce, contains} = import("slug.std")
+val atomic = import("adventure.persistence.atomic")
+val audit = import("adventure.admin.audit")
+val portfolio = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val applicability = import("adventure.intelligence.applicability")
+val engine = import("adventure.opportunity.engine")
+val board = import("adventure.opportunity.board")
+val season = import("adventure.game.season")
+val ledger = import("adventure.game.ledger")
+val promotion = import("adventure.game.promotion")
+val policyModule = import("adventure.policy.policy")
+
+/**
+ * Everything a Game Master can change. Each change goes through the domain
+ * module that owns it and is written to the audit log in the same unit, so a
+ * change without its record cannot happen. `now` is the game's time (simulated
+ * in the demo); `wall` is the real time stamped on the audit entry.
+ */
+export type By = {actor: str, now: num, wall: num}
+
+val invalid = fn(msg:str):never { throw {type: "admin", msg: msg} }
+
+val categories:list<str> = ["dependency_upgrade", "jvm_migration", "static_analysis_finding"]
+
+// Promotions
+
+val checkFilters = fn(db:sqlite.Database, policy:policyModule.Policy, d:promotion.Draft):nil {
+    d.categories /> map(fn(c:str):nil { if (!contains(categories, c)) { invalid("unknown quest type: $c") }; nil })
+    d.rules /> map(fn(r:str):nil { if (policy.rules[r] == nil) { invalid("unknown scoring rule: $r") }; nil })
+    d.projects /> map(fn(p:str):nil { if (portfolio.findProject(db, p) == nil) { invalid("unknown project: $p") }; nil })
+    d.guilds /> map(fn(g:str):nil { if (portfolio.findGuild(db, g) == nil) { invalid("unknown guild: $g") }; nil })
+    nil
+}
+
+/**
+ * What a draft promotion would add to open quests, beyond what running
+ * promotions already give, judged at the later of its start and now.
+ */
+export type PreviewItem = {listing: board.Listing, bonus: num, extra: num}
+
+export type Preview = {items: list<PreviewItem>, extraXp: num}
+
+export val preview = fn(db:sqlite.Database, policy:policyModule.Policy, d:promotion.Draft, now:num):Preview {
+    promotion.validate(d)
+    checkFilters(db, policy, d)
+    val candidate = promotion.fromDraft(d, now)
+    val at = if (d.startsAt > now) { d.startsAt } else { now }
+    val existing = promotion.all(db)
+    val items = board.list(db, ["available", "partially_satisfied"]) /> map(fn(l:board.Listing):PreviewItem {
+        val target:promotion.Target = {
+            category: l.quest.category, rule: l.quest.rule, subject: l.quest.subject,
+            projectId: l.quest.projectId, guildId: l.guildId, baseXp: l.quest.baseXp
+        }
+        val bonus = if (promotion.accepts(candidate, target)) { promotion.bonusOn(candidate, l.quest.baseXp) } else { 0 }
+        val current:num = match promotion.best(existing, target, at) { nil => 0; o => o.bonus }
+        {listing: l, bonus: bonus, extra: if (bonus > current) { bonus - current } else { 0 }}
+    }) /> filter(fn(i:PreviewItem):bool { i.bonus > 0 })
+    {items: items, extraXp: items /> reduce(0, fn(a:num, i:PreviewItem):num { a + i.extra })}
+}
+
+export val createPromotion = fn(db:sqlite.Database, policy:policyModule.Policy, d:promotion.Draft, by:By):promotion.Promotion {
+    checkFilters(db, policy, d)
+    atomic.atomically(db, fn(x:sqlite.Database):promotion.Promotion {
+        val made = promotion.create(x, d + {id: "promo-${secure.token(8)}"}, by.now)
+        audit.record(x, by.actor, "promotion.create", made.id, {name: made.name, reward: promotion.rewardLabel(made), startsAt: made.startsAt, endsAt: made.endsAt}, by.wall)
+        made
+    })
+}
+
+export val cancelPromotion = fn(db:sqlite.Database, id:str, by:By):nil {
+    val found = promotion.find(db, id)
+    if (found == nil) { invalid("no such promotion") }
+    val p = found as promotion.Promotion
+    if (p.cancelledAt != nil || promotion.closesAt(p) <= by.now) { invalid("that promotion has already ended") }
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        promotion.cancel(x, id, by.now)
+        audit.record(x, by.actor, "promotion.cancel", id, {name: p.name, at: by.now}, by.wall)
+    })
+}
+
+// Seasons
+
+export val createSeason = fn(db:sqlite.Database, name:str, startsAt:num, endsAt:num, by:By):season.Season {
+    if (len(name) == 0) { invalid("a season needs a name") }
+    atomic.atomically(db, fn(x:sqlite.Database):season.Season {
+        val made = season.create(x, "season-${secure.token(8)}", name, startsAt, endsAt)
+        audit.record(x, by.actor, "season.create", made.id, {name: name, startsAt: startsAt, endsAt: endsAt}, by.wall)
+        made
+    })
+}
+
+export val closeSeason = fn(db:sqlite.Database, id:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        if (!season.close(x, id)) { invalid("no such season") }
+        audit.record(x, by.actor, "season.close", id, {}, by.wall)
+    })
+}
+
+// Not-applicable declarations
+
+export val declareNotApplicable = fn(db:sqlite.Database, projectId:str, kind:str, reason:str, by:By):nil {
+    if (portfolio.findProject(db, projectId) == nil) { invalid("unknown project") }
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        applicability.declareNotApplicable(x, projectId, kind, by.now, reason)
+        audit.record(x, by.actor, "applicability.declare", "$projectId/$kind", {reason: reason}, by.wall)
+    })
+}
+
+export val clearNotApplicable = fn(db:sqlite.Database, projectId:str, kind:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        if (!applicability.clear(x, projectId, kind)) { invalid("there is no such declaration") }
+        audit.record(x, by.actor, "applicability.clear", "$projectId/$kind", {}, by.wall)
+    })
+}
+
+// Ledger
+
+/**
+ * Appends a correction to an award. The award and its corrections can never
+ * total less than nothing.
+ */
+export val adjustAward = fn(db:sqlite.Database, entryId:num, xp:num, reason:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        val rows = sqlite.query(x, "SELECT entry, project_id, (SELECT COALESCE(SUM(base_xp + promo_xp), 0) FROM xp_ledger l2 WHERE l2.id = l.id OR l2.corrects = l.id) AS net FROM xp_ledger l WHERE id = ?", entryId) as list<{entry: str, project_id: str, net: num}>
+        if (len(rows) == 0) { invalid("no such ledger entry") }
+        if (rows[0].entry != "award") { invalid("only an award can be corrected") }
+        if (rows[0].net + xp < 0) { invalid("that would take the award below zero: it is worth ${rows[0].net} XP") }
+        ledger.adjust(x, entryId, xp, reason, by.actor, by.now)
+        audit.record(x, by.actor, "ledger.adjust", "$entryId", {project: rows[0].project_id, xp: xp, reason: reason}, by.wall)
+    })
+}
+
+// Quests
+
+export val dismissQuest = fn(db:sqlite.Database, questId:str, reason:str, by:By):nil {
+    if (len(reason) == 0) { invalid("a reason is required") }
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        if (!engine.dismiss(x, questId, "dismissed by ${by.actor}: $reason", by.now)) { invalid("only an unverifiable quest can be dismissed") }
+        audit.record(x, by.actor, "quest.dismiss", questId, {reason: reason}, by.wall)
+    })
+}

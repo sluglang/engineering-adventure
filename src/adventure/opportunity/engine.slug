@@ -132,6 +132,16 @@ val setStatus = fn(db:sqlite.Database, id:str, status:str, reason:str|nil, now:n
     nil
 }
 
+/**
+ * A Game Master setting aside a quest that cannot be verified: it is
+ * withdrawn and earns nothing. If the evidence later shows the gap still
+ * exists, discovery revives it. Returns false unless the quest was
+ * unverifiable.
+ */
+export val dismiss = fn(db:sqlite.Database, id:str, reason:str, now:num):bool {
+    sqlite.exec(db, "UPDATE opportunity SET status = 'withdrawn', reason = ?, updated_at = ? WHERE id = ? AND status = 'unverifiable'", reason, now, id) == 1
+}
+
 val insertQuest = fn(db:sqlite.Database, id:str, generation:num, projectId:str, cand:Candidate, price:{baseXp: num, reason: str|nil}, ruleVersion:num, now:num):nil {
     sqlite.exec(db, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason) VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, ?)",
         id, cand.key, generation, projectId, cand.category, cand.subject, cand.size, price.baseXp, cand.rule,

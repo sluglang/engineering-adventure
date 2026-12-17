@@ -32,3 +32,7 @@ sha256 = "f6f350cc93168adce83c40436f42fb6bbbbde224a21780a47e11a8c9f4a1d5a7"
 [dependencies.slug-io-fs]
 url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-io-fs-0.9.0.clutch"
 sha256 = "c94bed8c1f83f9341a838b2f938903e8b2f776912745d655998d1a4d561c4435"
+
+[dependencies.slug-random-secure]
+url = "https://github.com/sluglang/slug-rs/releases/download/v0.9.0/slug-random-secure-0.9.0.clutch"
+sha256 = "63fce1a060ee0af7a6073c5adfd820ee93f574ae1190b3fb189cc1f86e242be4"

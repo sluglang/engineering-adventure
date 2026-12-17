@@ -1,6 +1,6 @@
 # Game Master access, audit and first administration scope
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

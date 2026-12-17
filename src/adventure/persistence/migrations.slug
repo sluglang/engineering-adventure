@@ -84,5 +84,15 @@ export val all:list<Migration> = [
         statements: [
             "CREATE TABLE promotion (id TEXT PRIMARY KEY, name TEXT NOT NULL, blurb TEXT NOT NULL, cadence TEXT NOT NULL CHECK (cadence IN ('weekly', 'monthly', 'special')), theme TEXT, art TEXT, starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, grace_hours INTEGER NOT NULL DEFAULT 0 CHECK (grace_hours >= 0), multiplier_percent INTEGER CHECK (multiplier_percent > 100), fixed_bonus INTEGER CHECK (fixed_bonus > 0), categories TEXT NOT NULL DEFAULT '[]', rules TEXT NOT NULL DEFAULT '[]', subjects TEXT NOT NULL DEFAULT '[]', projects TEXT NOT NULL DEFAULT '[]', guilds TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, cancelled_at INTEGER, CHECK (starts_at < ends_at), CHECK ((multiplier_percent IS NULL) != (fixed_bonus IS NULL)))"
         ]
+    },
+    {
+        version: 10,
+        name: "game-master-sessions-and-audit",
+        statements: [
+            "CREATE TABLE admin_session (token_hash TEXT PRIMARY KEY, actor TEXT NOT NULL, csrf TEXT NOT NULL, key_hash TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
+            "CREATE TABLE admin_audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, subject TEXT NOT NULL, details TEXT NOT NULL)",
+            "CREATE TRIGGER admin_audit_no_update BEFORE UPDATE ON admin_audit BEGIN SELECT RAISE(ABORT, 'admin_audit is append-only'); END",
+            "CREATE TRIGGER admin_audit_no_delete BEFORE DELETE ON admin_audit BEGIN SELECT RAISE(ABORT, 'admin_audit is append-only'); END"
+        ]
     }
 ]

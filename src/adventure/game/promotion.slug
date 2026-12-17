@@ -71,10 +71,10 @@ val toPromotion = fn(r:Row):Promotion {
 export val cadences:list<str> = ["weekly", "monthly", "special"]
 
 /**
- * Creates a promotion. It needs a window and exactly one reward: a multiplier
- * in percent above 100 (200 is double XP) or a fixed bonus.
+ * Checks a draft: a window and exactly one reward, a multiplier in percent
+ * above 100 (200 is double XP) or a fixed bonus.
  */
-export val create = fn(db:sqlite.Database, d:Draft, now:num):Promotion {
+export val validate = fn(d:Draft):nil {
     if (len(d.name) == 0 || len(d.blurb) == 0) { invalid("a promotion needs a name and flyer copy") }
     if (!contains(cadences, d.cadence)) { invalid("cadence must be weekly, monthly or special") }
     if (d.startsAt >= d.endsAt) { invalid("a promotion must end after it starts") }
@@ -82,10 +82,13 @@ export val create = fn(db:sqlite.Database, d:Draft, now:num):Promotion {
     if ((d.multiplierPercent == nil) == (d.fixedBonus == nil)) { invalid("give exactly one of a multiplier or a fixed bonus") }
     match d.multiplierPercent { m:num => if (m <= 100 || m != int(m)) { invalid("a multiplier must be a whole percent above 100") }; _ => nil }
     match d.fixedBonus { b:num => if (b <= 0 || b != int(b)) { invalid("a fixed bonus must be a positive whole number") }; _ => nil }
-    sqlite.exec(db,
-        "INSERT INTO promotion (id, name, blurb, cadence, theme, art, starts_at, ends_at, grace_hours, multiplier_percent, fixed_bonus, categories, rules, subjects, projects, guilds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        d.id, d.name, d.blurb, d.cadence, d.theme, d.art, d.startsAt, d.endsAt, d.graceHours, d.multiplierPercent, d.fixedBonus,
-        json.stringify(d.categories), json.stringify(d.rules), json.stringify(d.subjects), json.stringify(d.projects), json.stringify(d.guilds), now)
+    nil
+}
+
+/**
+ * The promotion a draft would become, without saving it: for previews.
+ */
+export val fromDraft = fn(d:Draft, now:num):Promotion {
     {
         id: d.id, name: d.name, blurb: d.blurb, cadence: d.cadence, theme: d.theme, art: d.art,
         startsAt: d.startsAt, endsAt: d.endsAt, graceHours: d.graceHours,
@@ -93,6 +96,15 @@ export val create = fn(db:sqlite.Database, d:Draft, now:num):Promotion {
         categories: d.categories, rules: d.rules, subjects: d.subjects, projects: d.projects, guilds: d.guilds,
         createdAt: now, cancelledAt: nil
     }
+}
+
+export val create = fn(db:sqlite.Database, d:Draft, now:num):Promotion {
+    validate(d)
+    sqlite.exec(db,
+        "INSERT INTO promotion (id, name, blurb, cadence, theme, art, starts_at, ends_at, grace_hours, multiplier_percent, fixed_bonus, categories, rules, subjects, projects, guilds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        d.id, d.name, d.blurb, d.cadence, d.theme, d.art, d.startsAt, d.endsAt, d.graceHours, d.multiplierPercent, d.fixedBonus,
+        json.stringify(d.categories), json.stringify(d.rules), json.stringify(d.subjects), json.stringify(d.projects), json.stringify(d.guilds), now)
+    fromDraft(d, now)
 }
 
 /**
