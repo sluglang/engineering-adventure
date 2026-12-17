@@ -39,6 +39,8 @@ failures before changing the environment.
     (shell, nav, page rendering), `app.slug` (routes, security headers).
   - `assets/`: `css/app.css` (hand-written design tokens and components),
     `js/app.js` (theme and mobile menu), `icons.svg` (sprite),
+    `fonts/*.woff2` (Gelasio, Lato, Red Hat Mono latin subsets, SIL OFL 1.1,
+    from Fontsource; licences beside them),
     `templates/*.mustache`.
   Planned components follow brief section 18.1: collectors, engineering
   intelligence, opportunity engine, game engine, presentation, simulator.

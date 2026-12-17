@@ -80,6 +80,9 @@ export val servesStaticAssetsWithTypes = fn() {
     val css = get(h, "/static/app.css", {rest: "app.css"}) as {status: num, headers: map<str, str>}
     test.assertEqual(css.status, 200)
     test.assertTrue(has(css.headers["content-type"] as str, "text/css"))
+    val font = get(h, "/static/fonts/lato-400.woff2", {rest: "fonts/lato-400.woff2"}) as {status: num, headers: map<str, str>}
+    test.assertEqual(font.status, 200)
+    test.assertTrue(has(font.headers["content-type"] as str, "woff2"))
     test.assertEqual((get(h, "/static/missing.css", {rest: "missing.css"}) as {status: num}).status, 404)
 }
 
