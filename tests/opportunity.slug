@@ -1,0 +1,284 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val {filter, map, each, reduce} = import("slug.std")
+val world = import("adventure.simulator.world")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val obs = import("adventure.intelligence.observation")
+val app = import("adventure.intelligence.applicability")
+val engine = import("adventure.opportunity.engine")
+val policyModule = import("adventure.policy.policy")
+
+val hour = 3600000
+val day = 24 * hour
+val policy = policyModule.defaults()
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    d
+}
+
+val observe = fn(d:sqlite.Database, kind:str, at:num, payload:map<str, any>, complete:bool = true) {
+    obs.ingest(d, {
+        projectId: "p1", collector: "sim", kind: kind, origin: "simulated",
+        observedAt: at, collectedAt: at + 1, revision: nil, complete: complete, payload: payload as map<str, json.Json>
+    })
+}
+
+val reconcile = fn(d:sqlite.Database, now:num, pol:policyModule.Policy = policy):engine.Summary {
+    engine.reconcile(d, "p1", "simulated", now, pol)
+}
+
+val inventory = fn(version:str):map<str, any> {
+    {dependencies: [{name: "org.springframework.boot:spring-boot-starter-web", version: version, direct: true}]}
+}
+
+val springId = "p1:dependency:org.springframework.boot:spring-boot-starter-web"
+
+@test
+export val outdatedDependencyBecomesAQuestSizedByTheStep = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    val s = reconcile(d, 2000)
+    test.assertEqual(s.created, 1)
+    val q = engine.find(d, springId) as engine.Opportunity
+    test.assertEqual(q.status, "available")
+    test.assertEqual(q.size, "major")
+    test.assertEqual(q.baseXp, 50)
+    test.assertEqual(q.current, "2.7.18")
+    test.assertEqual(q.target, "3.2.12")
+    test.assertEqual(q.ruleVersion, 1)
+    test.assertEqual(q.discoveredAt, 2000)
+}
+
+@test
+export val dependencyAtTargetProducesNoQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.2.12"))
+    test.assertEqual(reconcile(d, 2000).created, 0)
+    test.assertEqual(len(engine.forProject(d, "p1")), 0)
+}
+
+@test
+export val dependenciesWithoutAnApprovedTargetAreIgnored = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, {dependencies: [{name: "x:unlisted", version: "0.0.1", direct: true}]})
+    test.assertEqual(reconcile(d, 2000).created, 0)
+}
+
+@test
+export val reconcileIsIdempotentAndKeepsDiscoveryTime = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    reconcile(d, 2000)
+    val again = reconcile(d, 9000)
+    test.assertEqual(again, {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0})
+    val q = engine.find(d, springId) as engine.Opportunity
+    test.assertEqual(q.discoveredAt, 2000)
+    test.assertEqual(q.updatedAt, 2000)
+    test.assertEqual(q.size, "minor")
+}
+
+// Scenario G: new release metadata (a raised approved target) creates a quest.
+@test
+export val raisingATargetCreatesANewQuestAndKeepsOthers = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.2.12"))
+    test.assertEqual(reconcile(d, 2000).created, 0)
+    val raised:policyModule.Policy = policy + {dependencyTargets: policy.dependencyTargets + {"org.springframework.boot:spring-boot-starter-web": "3.3.6"}}
+    test.assertEqual(reconcile(d, 3000, raised).created, 1)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).size, "minor")
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 15)
+}
+
+@test
+export val changedPolicyRewardUpdatesAnAvailableQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    val richer:policyModule.Policy = policy + {scoringVersion: 2, rules: policy.rules + {"dependency.major": 80}}
+    test.assertEqual(reconcile(d, 3000, richer).updated, 1)
+    val q = engine.find(d, springId) as engine.Opportunity
+    test.assertEqual(q.baseXp, 80)
+    test.assertEqual(q.ruleVersion, 2)
+}
+
+@test
+export val jvmBelowTheApprovedLtsBecomesOneQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "jvm_version", 1000, {build: "21", target: "17", runtime: "11"})
+    reconcile(d, 2000)
+    val q = engine.find(d, "p1:jvm") as engine.Opportunity
+    test.assertEqual(q.baseXp, 200)
+    test.assertEqual(q.current, "11")
+    test.assertEqual(q.target, "21")
+    observe(d, "jvm_version", 3000, {build: "21", target: "21", runtime: "21"})
+    reconcile(d, 4000)
+    test.assertEqual((engine.find(d, "p1:jvm") as engine.Opportunity).status, "available")
+}
+
+@test
+export val openFindingsBecomeQuestsBySeverity = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "static_analysis_finding", 1000, {analysisFingerprint: "f1", findings: [
+        {id: "a", severity: "critical", rule: "r", status: "open"},
+        {id: "b", severity: "minor", rule: "r", status: "open"},
+        {id: "c", severity: "major", rule: "r", status: "suppressed"}
+    ]})
+    test.assertEqual(reconcile(d, 2000).created, 2)
+    test.assertEqual((engine.find(d, "p1:finding:a") as engine.Opportunity).baseXp, 50)
+    test.assertEqual((engine.find(d, "p1:finding:b") as engine.Opportunity).baseXp, 5)
+    test.assertEqual(engine.find(d, "p1:finding:c"), nil)
+    test.assertEqual(engine.potentialForProject(d, "p1").potentialXp, 55)
+}
+
+@test
+export val staleDataMakesQuestsUnverifiableNotCompleted = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    val s = reconcile(d, 1000 + 8 * day)
+    test.assertEqual(s.unverifiable, 1)
+    val q = engine.find(d, springId) as engine.Opportunity
+    test.assertEqual(q.status, "unverifiable")
+    test.assertEqual(q.reason, "data is stale")
+    val potential = engine.potentialForProject(d, "p1")
+    test.assertEqual(potential.potentialXp, 0)
+    test.assertEqual(potential.unverifiableXp, 50)
+    test.assertEqual(potential.unverifiableQuests, 1)
+}
+
+@test
+export val freshDataRevivesAnUnverifiableQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    reconcile(d, 1000 + 8 * day)
+    observe(d, "dependency_inventory", 1000 + 8 * day, inventory("2.7.18"))
+    val s = reconcile(d, 1000 + 8 * day + 10)
+    test.assertEqual(s.revived, 1)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "available")
+}
+
+@test
+export val incompleteObservationsCreateNothingAndSettleNothing = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"), false)
+    test.assertEqual(reconcile(d, 2000).created, 0)
+    observe(d, "dependency_inventory", 3000, inventory("2.7.18"))
+    reconcile(d, 3500)
+    observe(d, "dependency_inventory", 4000, {dependencies: []}, false)
+    reconcile(d, 4500)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "unverifiable")
+}
+
+@test
+export val aSatisfiedQuestIsLeftForTheCompletionEngine = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    val s = reconcile(d, 3500)
+    test.assertEqual(s, {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0})
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "available")
+}
+
+@test
+export val notApplicableWithdrawsQuests = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "jvm_version", 1000, {build: "8", target: "8", runtime: "8"})
+    reconcile(d, 2000)
+    app.declareNotApplicable(d, "p1", "jvm_version", 2500, "turned out to be Python")
+    test.assertEqual(reconcile(d, 3000).withdrawn, 1)
+    val q = engine.find(d, "p1:jvm") as engine.Opportunity
+    test.assertEqual(q.status, "withdrawn")
+    test.assertEqual(q.reason, "this aspect was declared not applicable")
+}
+
+@test
+export val removingATargetWithdrawsAndRestoringItRevives = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    val without:policyModule.Policy = policy + {dependencyTargets: {}}
+    test.assertEqual(reconcile(d, 3000, without).withdrawn, 1)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "withdrawn")
+    test.assertEqual(reconcile(d, 4000).revived, 1)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "available")
+}
+
+@test
+export val loweringATargetBelowTheCurrentVersionWithdraws = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    reconcile(d, 2000)
+    val lowered:policyModule.Policy = policy + {dependencyTargets: policy.dependencyTargets + {"org.springframework.boot:spring-boot-starter-web": "3.0.0"}}
+    reconcile(d, 3000, lowered)
+    test.assertEqual((engine.find(d, springId) as engine.Opportunity).status, "withdrawn")
+}
+
+@test
+export val suppressedFindingIsUnverifiableNotFixed = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "static_analysis_finding", 1000, {analysisFingerprint: "f1", findings: [{id: "a", severity: "major", rule: "r", status: "open"}]})
+    reconcile(d, 2000)
+    observe(d, "static_analysis_finding", 3000, {analysisFingerprint: "f1", findings: [{id: "a", severity: "major", rule: "r", status: "suppressed"}]})
+    test.assertEqual(reconcile(d, 3500).unverifiable, 1)
+    val q = engine.find(d, "p1:finding:a") as engine.Opportunity
+    test.assertEqual(q.status, "unverifiable")
+    test.assertEqual(q.reason, "the finding is suppressed, which is not a fix")
+}
+
+@test
+export val guildPotentialFollowsCurrentOwnership = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("2.7.18"))
+    reconcile(d, 2000)
+    test.assertEqual(engine.potentialForGuild(d, "g1").potentialXp, 50)
+    test.assertEqual(engine.potentialForGuild(d, "g2").potentialXp, 0)
+    p.transferProject(d, "p1", "g2", 2500)
+    test.assertEqual(engine.potentialForGuild(d, "g1").potentialXp, 0)
+    test.assertEqual(engine.potentialForGuild(d, "g2").potentialXp, 50)
+}
+
+@test
+export val theSimulatedWorldProducesQuestsAcrossCategories = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    db.claimMode(d, "demo")
+    val start = 1700000000000
+    world.run(d, 42, 60, start, 6 * hour)
+    val now = start + 60 * 6 * hour
+    world.roster /> each(fn(proj) { engine.reconcile(d, proj.id, "simulated", now, policy) })
+    val all = world.roster /> map(fn(proj) { engine.forProject(d, proj.id) })
+    val flat = all /> reduce([], fn(acc:list<engine.Opportunity>, l:list<engine.Opportunity>):list<engine.Opportunity> { acc + l })
+    test.assertTrue(len(flat /> filter(fn(q) { q.category == "dependency_upgrade" })) > 0)
+    test.assertTrue(len(flat /> filter(fn(q) { q.category == "jvm_migration" })) > 0)
+    test.assertTrue(len(flat /> filter(fn(q) { q.category == "static_analysis_finding" })) > 0)
+    test.assertEqual(len(flat /> filter(fn(q) { q.projectId == "fraud-scoring" && q.category == "jvm_migration" })), 0)
+    test.assertEqual(engine.reconcile(d, "decision-engine", "simulated", now, policy), {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0})
+    test.assertTrue(engine.potentialForGuild(d, "underwriting").potentialXp > 0)
+}

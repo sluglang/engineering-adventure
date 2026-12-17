@@ -132,13 +132,13 @@ val nextJvm = fn(level:str):str {
 
 val evolve = fn(rng:random.Generator, project:RosterProject, tickNo:num, kind:str, previous:Payload):Payload {
     if (kind == "jvm_version") {
-        if (rng.below(100) < 8) {
+        if (rng.below(1000) < 12) {
             val level = nextJvm(previous.build as str)
             {build: level, target: level, runtime: level}
         } else { previous }
     } else if (kind == "dependency_inventory") {
         val deps = previous.dependencies as list<Dep>
-        if (rng.below(100) < 25 && len(deps) > 0) {
+        if (rng.below(100) < 6 && len(deps) > 0) {
             val victim = rng.below(len(deps))
             val upgraded:list<json.Json> = range(len(deps)) /> map(fn(i):json.Json {
                 if (i == victim) { (deps[i] + {version: nextVersion(deps[i].name, deps[i].version)}) as json.Json } else { deps[i] as json.Json }

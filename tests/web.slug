@@ -42,6 +42,7 @@ export val homeRendersTheShellAndLiveCounts = fn() {
     test.assertTrue(has(body, "<span class=\"num-lg\">1</span>"))
     test.assertTrue(has(body, "aria-current=\"page\""))
     test.assertTrue(has(body, "No data sources connected"))
+    test.assertTrue(has(body, "Unclaimed Treasure"))
     test.assertEqual(r.headers["x-content-type-options"], "nosniff")
 }
 

@@ -42,6 +42,9 @@ failures before changing the environment.
   - `src/adventure/policy/`: `version.slug` (version compare and step size),
     `policy.slug` (technology targets and scoring rules from TOML; shipped
     defaults in `assets/policy/default.toml`, override via `adventure.policy`).
+  - `src/adventure/opportunity/engine.slug`: quest discovery and lifecycle
+    (available, unverifiable, withdrawn; completion is the next slice), Potential
+    XP per project, guild and organisation.
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`

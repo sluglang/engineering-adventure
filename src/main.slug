@@ -3,9 +3,12 @@ val signal = import("slug.os.signal")
 val tcp = import("slug.net.tcp")
 val http = import("slug.net.http")
 val time = import("slug.time")
+val {each} = import("slug.std")
 val db = import("adventure.persistence.db")
 val portfolio = import("adventure.domain.portfolio")
 val world = import("adventure.simulator.world")
+val engine = import("adventure.opportunity.engine")
+val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
 
 /**
@@ -30,7 +33,10 @@ val main = fn() {
         val ticks = cfg("simulator.history_ticks", 60)
         val tickMs = cfg("simulator.tick_hours", 6) * 3600000
         println("Simulating $ticks ticks of ${cfg("simulator.tick_hours", 6)}h with seed $seed...")
-        world.run(database, seed, ticks, time.nowMs() - ticks * tickMs, tickMs)
+        val startMs = time.nowMs() - ticks * tickMs
+        world.run(database, seed, ticks, startMs, tickMs)
+        val policy = policyModule.load(policyModule.configuredPath())
+        world.roster /> each(fn(p) { engine.reconcile(database, p.id, "simulated", startMs + ticks * tickMs, policy) })
     }
 
     val listener = tcp.listen(host, port)

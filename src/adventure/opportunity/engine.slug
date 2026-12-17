@@ -1,0 +1,288 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val {map, filter, reduce, contains} = import("slug.std")
+val std = import("slug.std")
+val state = import("adventure.intelligence.state")
+val policyModule = import("adventure.policy.policy")
+val version = import("adventure.policy.version")
+
+/**
+ * The opportunity engine: discovers quests from derived engineering state and
+ * policy, and keeps their lifecycle honest. See
+ * docs/decisions/2026-12-16-opportunity-discovery-rules.md.
+ *
+ * This slice covers discovery and the available / unverifiable / withdrawn
+ * lifecycle. When a quest's condition is now satisfied by trustworthy state it
+ * is left as it is: recording completion, evidence and XP is the completion
+ * engine's job, and a quest is never completed merely because it stopped
+ * being listed.
+ */
+export type Opportunity = {
+    id: str, projectId: str, category: str, subject: str, size: str, status: str,
+    baseXp: num, rule: str, ruleVersion: num, current: str, target: str,
+    discoveredAt: num, updatedAt: num, reason: str|nil
+}
+
+type Candidate = {
+    id: str, category: str, subject: str, size: str, rule: str, baseXp: num,
+    current: str, target: str
+}
+
+type Dep = {name: str, version: str, direct: bool}
+type Finding = {id: str, severity: str, rule: str, status: str}
+
+type Row = {
+    id: str, project_id: str, category: str, subject: str, size: str, status: str,
+    base_xp: num, rule: str, rule_version: num, current_value: str, target_value: str,
+    discovered_at: num, updated_at: num, reason: str|nil
+}
+
+val columns = "id, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason"
+
+val toOpportunity = fn(r:Row):Opportunity {
+    {
+        id: r.id, projectId: r.project_id, category: r.category, subject: r.subject,
+        size: r.size, status: r.status, baseXp: r.base_xp, rule: r.rule,
+        ruleVersion: r.rule_version, current: r.current_value, target: r.target_value,
+        discoveredAt: r.discovered_at, updatedAt: r.updated_at, reason: r.reason
+    }
+}
+
+/**
+ * Trustworthy means known (current) and complete; anything else cannot create
+ * or settle a quest.
+ */
+val usable = fn(s:state.State):bool { s.status == "known" && s.complete == true }
+
+val unusableReason = fn(s:state.State):str {
+    if (s.status == "known") { "latest observation is incomplete" } else { "data is ${s.status}" }
+}
+
+val rewardFor = fn(policy:policyModule.Policy, rule:str):num { policy.rules[rule] ?? 0 }
+
+type Context = {
+    projectId: str, policy: policyModule.Policy,
+    deps: state.State, jvm: state.State, findings: state.State
+}
+
+val depsOf = fn(c:Context):list<Dep> {
+    match c.deps.observation {
+        nil => []
+        o => o.payload.dependencies as list<Dep>
+    }
+}
+
+val findingsOf = fn(c:Context):list<Finding> {
+    match c.findings.observation {
+        nil => []
+        o => o.payload.findings as list<Finding>
+    }
+}
+
+/**
+ * The lowest JVM major version among build, compilation target and runtime.
+ */
+val lowestJvm = fn(c:Context):num {
+    match c.jvm.observation {
+        nil => 0
+        o => {
+            val levels = [o.payload.build as str, o.payload.target as str, o.payload.runtime as str] /> map(fn(t) { string.toInt(t) ?? 0 })
+            levels /> reduce(levels[0], fn(low:num, n:num):num { if (n < low) { n } else { low } })
+        }
+    }
+}
+
+val candidatesOf = fn(c:Context):list<Candidate> {
+    val dependency = if (usable(c.deps)) {
+        depsOf(c) /> filter(fn(d) {
+            match c.policy.dependencyTargets[d.name] {
+                nil => false
+                t => version.isBelow(d.version, t)
+            }
+        }) /> map(fn(d):Candidate {
+            val target = c.policy.dependencyTargets[d.name] ?? d.version
+            val size = version.sizeOfStep(d.version, target)
+            val rule = "dependency.$size"
+            {
+                id: "${c.projectId}:dependency:${d.name}", category: "dependency_upgrade",
+                subject: d.name, size: size, rule: rule, baseXp: rewardFor(c.policy, rule),
+                current: d.version, target: target
+            }
+        })
+    } else { [] }
+    val jvm = if (usable(c.jvm) && lowestJvm(c) < c.policy.jvmApprovedLts) {
+        [{
+            id: "${c.projectId}:jvm", category: "jvm_migration", subject: "jvm",
+            size: "lts_migration", rule: "jvm.lts_migration",
+            baseXp: rewardFor(c.policy, "jvm.lts_migration"),
+            current: "${lowestJvm(c)}", target: "${c.policy.jvmApprovedLts}"
+        }]
+    } else { [] }
+    val findings = if (usable(c.findings)) {
+        findingsOf(c) /> filter(fn(f) { f.status == "open" }) /> map(fn(f):Candidate {
+            val rule = "finding.${f.severity}"
+            {
+                id: "${c.projectId}:finding:${f.id}", category: "static_analysis_finding",
+                subject: f.id, size: f.severity, rule: rule, baseXp: rewardFor(c.policy, rule),
+                current: "open", target: "resolved"
+            }
+        })
+    } else { [] }
+    dependency + jvm + findings
+}
+
+type Verdict = {action: str, reason: str|nil}
+
+val keep:Verdict = {action: "keep", reason: nil}
+val withdraw = fn(reason:str):Verdict { {action: "withdraw", reason: reason} }
+val unverifiable = fn(reason:str):Verdict { {action: "unverifiable", reason: reason} }
+
+/**
+ * What to do with an existing quest that discovery no longer lists as open.
+ * `keep` means the condition is satisfied, or the quest is otherwise still
+ * standing, and is left for the completion engine.
+ */
+val assess = fn(q:Opportunity, c:Context):Verdict {
+    val s = if (q.category == "dependency_upgrade") { c.deps } else if (q.category == "jvm_migration") { c.jvm } else { c.findings }
+    if (s.status == "not_applicable") { return withdraw("this aspect was declared not applicable") }
+    if (!usable(s)) { return unverifiable(unusableReason(s)) }
+    if (q.category == "dependency_upgrade") {
+        match std.find(depsOf(c), fn(d) { d.name == q.subject }) {
+            nil => withdraw("the dependency is no longer present")
+            d => if (c.policy.dependencyTargets[q.subject] == nil) { withdraw("no approved target any more") }
+                 else if (version.isBelow(d.version, q.target)) { withdraw("the approved target changed") }
+                 else { keep }
+        }
+    } else if (q.category == "jvm_migration") {
+        if (lowestJvm(c) < (string.toInt(q.target) ?? 0)) { withdraw("the approved LTS release changed") } else { keep }
+    } else {
+        match std.find(findingsOf(c), fn(f) { f.id == q.subject }) {
+            nil => keep
+            f => if (f.status == "open") { keep } else { unverifiable("the finding is ${f.status}, which is not a fix") }
+        }
+    }
+}
+
+/**
+ * What one reconcile changed.
+ */
+export type Summary = {created: num, revived: num, updated: num, unverifiable: num, withdrawn: num}
+
+val emptySummary:Summary = {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0}
+
+val setStatus = fn(db:sqlite.Database, id:str, status:str, reason:str|nil, now:num):nil {
+    sqlite.exec(db, "UPDATE opportunity SET status = ?, reason = ?, updated_at = ? WHERE id = ?", status, reason, now, id)
+    nil
+}
+
+export val find = fn(db:sqlite.Database, id:str):Opportunity|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM opportunity WHERE id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toOpportunity(r)
+        _ => nil
+    }
+}
+
+/**
+ * Quests for a project, optionally only those in the given statuses, ordered
+ * by reward then id.
+ */
+export val forProject = fn(db:sqlite.Database, projectId:str, statuses:list<str> = []):list<Opportunity> {
+    val rows = sqlite.query(db, "SELECT $columns FROM opportunity WHERE project_id = ? ORDER BY base_xp DESC, id", projectId) as list<Row>
+    val all = rows /> map(toOpportunity)
+    if (len(statuses) == 0) { all } else { all /> filter(fn(q) { contains(statuses, q.status) }) }
+}
+
+/**
+ * Brings a project's quests in line with its current state and the policy,
+ * at time `now`, and reports what changed. Safe to run repeatedly: it changes
+ * nothing when nothing has changed.
+ */
+export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.defaultPolicy):Summary {
+    val context:Context = {
+        projectId: projectId, policy: policy,
+        deps: state.stateOf(db, projectId, "dependency_inventory", origin, now, freshness),
+        jvm: state.stateOf(db, projectId, "jvm_version", origin, now, freshness),
+        findings: state.stateOf(db, projectId, "static_analysis_finding", origin, now, freshness)
+    }
+    val candidates = candidatesOf(context)
+    val existing = forProject(db, projectId)
+    val summary = candidates /> reduce(emptySummary, fn(acc:Summary, cand:Candidate):Summary {
+        match std.find(existing, fn(q) { q.id == cand.id }) {
+            nil => {
+                sqlite.exec(db, "INSERT INTO opportunity (id, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason) VALUES (?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?, ?, ?, NULL)",
+                    cand.id, projectId, cand.category, cand.subject, cand.size, cand.baseXp, cand.rule,
+                    policy.scoringVersion, cand.current, cand.target, now, now)
+                acc + {created: acc.created + 1}
+            }
+            q => {
+                if (q.status == "completed" || q.status == "superseded" || q.status == "partially_satisfied") { acc }
+                else {
+                    val changed = q.size != cand.size || q.baseXp != cand.baseXp || q.current != cand.current
+                        || q.target != cand.target || q.ruleVersion != policy.scoringVersion || q.rule != cand.rule
+                    val wasDormant = q.status == "unverifiable" || q.status == "withdrawn"
+                    if (changed || wasDormant) {
+                        sqlite.exec(db, "UPDATE opportunity SET size = ?, status = 'available', base_xp = ?, rule = ?, rule_version = ?, current_value = ?, target_value = ?, reason = NULL, updated_at = ? WHERE id = ?",
+                            cand.size, cand.baseXp, cand.rule, policy.scoringVersion, cand.current, cand.target, now, q.id)
+                    }
+                    if (wasDormant) { acc + {revived: acc.revived + 1} } else if (changed) { acc + {updated: acc.updated + 1} } else { acc }
+                }
+            }
+        }
+    })
+    val openIds = candidates /> map(fn(cand) { cand.id })
+    existing
+        /> filter(fn(q) { (q.status == "available" || q.status == "unverifiable") && !contains(openIds, q.id) })
+        /> reduce(summary, fn(acc:Summary, q:Opportunity):Summary {
+            val verdict = assess(q, context)
+            if (verdict.action == "withdraw") {
+                setStatus(db, q.id, "withdrawn", verdict.reason, now)
+                acc + {withdrawn: acc.withdrawn + 1}
+            } else if (verdict.action == "unverifiable") {
+                if (q.status == "unverifiable" && q.reason == verdict.reason) { acc }
+                else {
+                    setStatus(db, q.id, "unverifiable", verdict.reason, now)
+                    acc + {unverifiable: acc.unverifiable + 1}
+                }
+            } else { acc }
+        })
+}
+
+/**
+ * Potential XP for a set of projects: the base reward of quests that are
+ * available or partly satisfied, kept apart from quests that cannot currently
+ * be verified so the interface can say so.
+ */
+export type Potential = {potentialXp: num, quests: num, unverifiableXp: num, unverifiableQuests: num}
+
+type PotentialRow = {status: str, xp: num, n: num}
+
+val potentialFrom = fn(rows:list<PotentialRow>):Potential {
+    val sum = fn(statuses:list<str>, pick:fn<num, PotentialRow>):num {
+        rows /> filter(fn(r) { contains(statuses, r.status) }) /> reduce(0, fn(acc:num, r:PotentialRow):num { acc + pick(r) })
+    }
+    {
+        potentialXp: sum(["available", "partially_satisfied"], fn(r) { r.xp }),
+        quests: sum(["available", "partially_satisfied"], fn(r) { r.n }),
+        unverifiableXp: sum(["unverifiable"], fn(r) { r.xp }),
+        unverifiableQuests: sum(["unverifiable"], fn(r) { r.n })
+    }
+}
+
+export val potentialForProject = fn(db:sqlite.Database, projectId:str):Potential {
+    potentialFrom(sqlite.query(db, "SELECT status, COALESCE(SUM(base_xp), 0) AS xp, COUNT(*) AS n FROM opportunity WHERE project_id = ? GROUP BY status", projectId) as list<PotentialRow>)
+}
+
+/**
+ * Potential XP across the projects a guild owns now.
+ */
+export val potentialForGuild = fn(db:sqlite.Database, guildId:str):Potential {
+    potentialFrom(sqlite.query(db, "SELECT o.status AS status, COALESCE(SUM(o.base_xp), 0) AS xp, COUNT(*) AS n FROM opportunity o JOIN project_ownership w ON w.project_id = o.project_id AND w.to_at IS NULL WHERE w.guild_id = ? GROUP BY o.status", guildId) as list<PotentialRow>)
+}
+
+/**
+ * Potential XP across every project, for organisation-wide views.
+ */
+export val potentialTotal = fn(db:sqlite.Database):Potential {
+    potentialFrom(sqlite.query(db, "SELECT status, COALESCE(SUM(base_xp), 0) AS xp, COUNT(*) AS n FROM opportunity GROUP BY status") as list<PotentialRow>)
+}

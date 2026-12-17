@@ -3,6 +3,7 @@ val http = import("slug.net.http")
 val {map} = import("slug.std")
 val assets = import("adventure.web.assets")
 val view = import("adventure.web.view")
+val engine = import("adventure.opportunity.engine")
 
 /**
  * HTTP routes. `handler` closes over an open database and returns an
@@ -68,9 +69,11 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode):http.Handle
     })
     http.router([
         ["GET", "/", fn(request:http.Request):http.Response {
+            val potential = engine.potentialTotal(db)
             html(200, view.homePage({
                 guilds: count(db, "guild"), projects: count(db, "project"),
-                observations: count(db, "observation")
+                observations: count(db, "observation"),
+                potentialXp: potential.potentialXp, quests: potential.quests
             }, dataMode))
         }],
         ["GET", "/static/*rest", staticFile]
