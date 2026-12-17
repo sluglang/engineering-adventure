@@ -1,0 +1,28 @@
+val test = import("slug.test")
+val format = import("adventure.web.format")
+
+@test
+export val datesAreFormattedInUtc = fn() {
+    test.assertEqual(format.date(0), "1970-01-01 00:00 UTC")
+    test.assertEqual(format.date(1700000000000), "2023-11-14 22:13 UTC")
+    test.assertEqual(format.date(1709164800000 + 3600000 * 5 + 60000 * 7), "2024-02-29 05:07 UTC")
+}
+
+@test
+export val relativeTimesUseTheLargestUnit = fn() {
+    test.assertEqual(format.ago(1000, 1000), "just now")
+    test.assertEqual(format.ago(1000, 5000), "just now")
+    test.assertEqual(format.ago(120000, 0), "2 minutes ago")
+    test.assertEqual(format.ago(3600000, 0), "1 hour ago")
+    test.assertEqual(format.ago(7 * 3600000, 0), "7 hours ago")
+    test.assertEqual(format.ago(3 * 86400000, 0), "3 days ago")
+    test.assertEqual(format.span(5 * 3600000), "5 hours")
+    test.assertEqual(format.span(2 * 86400000), "2 days")
+}
+
+@test
+export val segmentsEncodeWhatWouldBreakAPath = fn() {
+    test.assertEqual(format.segment("p1:dependency:org.spring:web#2"), "p1:dependency:org.spring:web%232")
+    test.assertEqual(format.segment("a b/c?d%"), "a%20b%2fc%3fd%25")
+    test.assertEqual(format.segment("é"), "%c3%a9")
+}

@@ -336,3 +336,45 @@ export val notApplicableQuestsNeverComplete = fn() {
     cycle(d, 3500)
     test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
 }
+
+val activity = import("adventure.game.activity")
+
+@test
+export val accomplishmentsAppearInTheActivityFeedWithTheGuildOfTheTime = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    p.transferProject(d, "p1", "g2", 4000)
+    val feed = activity.recent(d)
+    test.assertEqual(len(feed), 1)
+    test.assertEqual(feed[0].guildName, "Underwriting")
+    test.assertEqual(feed[0].xp, 15)
+    test.assertEqual(feed[0].projectName, "Engine")
+    test.assertEqual(feed[0].occurredAt, 3000)
+    test.assertEqual(len(activity.forGuild(d, "g1")), 1)
+    test.assertEqual(len(activity.forGuild(d, "g2")), 0)
+    test.assertEqual(len(activity.forProject(d, "p1")), 1)
+}
+
+@test
+export val unrewardedCompletionsStillAppearAttributedByOwnershipHistory = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    cycle(d, 3500)
+    observe(d, "dependency_inventory", 4000, inventory("3.1.12"))
+    cycle(d, 4500)
+    p.transferProject(d, "p1", "g2", 4800)
+    observe(d, "dependency_inventory", 5000, inventory("3.2.12"))
+    cycle(d, 5500)
+    val feed = activity.recent(d)
+    test.assertEqual(len(feed), 2)
+    test.assertEqual(feed[0].xp, 0)
+    test.assertEqual(feed[0].guildName, "Claims")
+    test.assertEqual(feed[1].guildName, "Underwriting")
+}

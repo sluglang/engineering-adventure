@@ -1,0 +1,45 @@
+val sqlite = import("slug.db.sqlite")
+val {map} = import("slug.std")
+
+/**
+ * The activity feed: engineering accomplishments, newest first, read from the
+ * recorded completion events. Each entry names the guild that owned the project
+ * when it happened (from the ledger, or from ownership history for completions
+ * that paid nothing), never the current owner, so a later transfer does not
+ * rewrite who is celebrated.
+ */
+export type Entry = {
+    eventId: str, occurredAt: num, projectId: str, projectName: str,
+    guildId: str|nil, guildName: str|nil, questId: str, category: str, subject: str,
+    size: str, current: str, target: str, xp: num
+}
+
+type Row = {
+    event_id: str, occurred_at: num, project_id: str, project_name: str,
+    guild_id: str|nil, guild_name: str|nil, quest_id: str, category: str, subject: str,
+    size: str, current_value: str, target_value: str, xp: num
+}
+
+val select = "SELECT e.id AS event_id, e.occurred_at, e.project_id, p.name AS project_name, g.id AS guild_id, g.name AS guild_name, o.id AS quest_id, o.category, o.subject, o.size, o.current_value, o.target_value, COALESCE(l.base_xp + l.promo_xp, 0) AS xp FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id JOIN project p ON p.id = e.project_id LEFT JOIN xp_ledger l ON l.event_id = e.id LEFT JOIN guild g ON g.id = COALESCE(l.guild_id, (SELECT w.guild_id FROM project_ownership w WHERE w.project_id = e.project_id AND w.from_at <= e.occurred_at AND (w.to_at IS NULL OR e.occurred_at < w.to_at)))"
+
+val toEntry = fn(r:Row):Entry {
+    {
+        eventId: r.event_id, occurredAt: r.occurred_at, projectId: r.project_id, projectName: r.project_name,
+        guildId: r.guild_id, guildName: r.guild_name, questId: r.quest_id, category: r.category, subject: r.subject,
+        size: r.size, current: r.current_value, target: r.target_value, xp: r.xp
+    }
+}
+
+val run = fn(db:sqlite.Database, where:str, limit:num, ...params:any|nil):list<Entry> {
+    (sqlite.query(db, "$select WHERE $where ORDER BY e.occurred_at DESC, e.id LIMIT ?", ...params, limit) as list<Row>) /> map(toEntry)
+}
+
+export val recent = fn(db:sqlite.Database, limit:num = 20):list<Entry> { run(db, "1 = 1", limit) }
+
+export val forProject = fn(db:sqlite.Database, projectId:str, limit:num = 20):list<Entry> {
+    run(db, "e.project_id = ?", limit, projectId)
+}
+
+export val forGuild = fn(db:sqlite.Database, guildId:str, limit:num = 20):list<Entry> {
+    run(db, "g.id = ?", limit, guildId)
+}

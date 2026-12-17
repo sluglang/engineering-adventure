@@ -202,7 +202,7 @@ val complete = fn(db:sqlite.Database, q:engine.Opportunity, conditions:list<Cond
  * recording condition progress and completing quests whose conditions all hold.
  * Safe to repeat: a quest completes once and its award is unique per event.
  */
-export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.defaultPolicy):Summary {
+export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.policyFromConfig()):Summary {
     val context = evidence.contextFor(db, projectId, origin, now, policy, freshness)
     val open = engine.forProject(db, projectId, ["available", "partially_satisfied", "unverifiable"])
     open /> reduce(emptySummary, fn(acc:Summary, q:engine.Opportunity):Summary {
@@ -249,7 +249,7 @@ export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num,
  */
 export type Cycle = {completion: Summary, discovery: engine.Summary}
 
-export val cycle = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.defaultPolicy):Cycle {
+export val cycle = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.policyFromConfig()):Cycle {
     {
         completion: evaluate(db, projectId, origin, now, policy, freshness),
         discovery: engine.reconcile(db, projectId, origin, now, policy, freshness)

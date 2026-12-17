@@ -1,0 +1,100 @@
+val string = import("slug.string")
+val bytes = import("slug.bytes")
+val {div} = import("slug.math")
+val {map, range} = import("slug.std")
+
+/**
+ * Presentation helpers: dates, relative times, labels and URL-safe ids. They
+ * take times as epoch milliseconds and never read the clock, so a page about
+ * the simulated demo world uses the simulated time it is given.
+ */
+val zeroPad = fn(n:num):str { if (n < 10) { "0$n" } else { "$n" } }
+
+/**
+ * "2026-12-16 09:30 UTC" for non-negative epoch milliseconds.
+ */
+export val date = fn(ms:num):str {
+    val days = div(ms, 86400000)
+    val secs = div(ms - days * 86400000, 1000)
+    val hour = div(secs, 3600)
+    val minute = div(secs - hour * 3600, 60)
+    val z = days + 719468
+    val era = div(z, 146097)
+    val doe = z - era * 146097
+    val yoe = div(doe - div(doe, 1460) + div(doe, 36524) - div(doe, 146096), 365)
+    val doy = doe - (365 * yoe + div(yoe, 4) - div(yoe, 100))
+    val mp = div(5 * doy + 2, 153)
+    val day = doy - div(153 * mp + 2, 5) + 1
+    val month = if (mp < 10) { mp + 3 } else { mp - 9 }
+    val year = yoe + era * 400 + (if (month <= 2) { 1 } else { 0 })
+    "$year-${zeroPad(month)}-${zeroPad(day)} ${zeroPad(hour)}:${zeroPad(minute)} UTC"
+}
+
+/**
+ * How long before `now` something happened, in the largest sensible unit.
+ */
+export val ago = fn(now:num, at:num):str {
+    val d = now - at
+    if (d < 0) { "just now" }
+    else if (d < 3600000) {
+        val m = div(d, 60000)
+        if (m < 1) { "just now" } else if (m == 1) { "1 minute ago" } else { "$m minutes ago" }
+    }
+    else if (d < 86400000) {
+        val h = div(d, 3600000)
+        if (h == 1) { "1 hour ago" } else { "$h hours ago" }
+    }
+    else {
+        val n = div(d, 86400000)
+        if (n == 1) { "1 day ago" } else { "$n days ago" }
+    }
+}
+
+/**
+ * A duration as hours or days, for freshness ("3 hours", "2 days").
+ */
+export val span = fn(ms:num):str {
+    if (ms < 3600000) { "under an hour" }
+    else if (ms < 86400000) {
+        val h = div(ms, 3600000)
+        if (h == 1) { "1 hour" } else { "$h hours" }
+    }
+    else {
+        val n = div(ms, 86400000)
+        if (n == 1) { "1 day" } else { "$n days" }
+    }
+}
+
+export val categoryLabel = fn(category:str):str {
+    if (category == "dependency_upgrade") { "Dependency upgrade" }
+    else if (category == "jvm_migration") { "JVM migration" }
+    else if (category == "static_analysis_finding") { "Static analysis finding" }
+    else { category }
+}
+
+export val statusLabel = fn(status:str):str {
+    if (status == "available") { "Available" }
+    else if (status == "partially_satisfied") { "In progress" }
+    else if (status == "unverifiable") { "Unverifiable" }
+    else if (status == "completed") { "Completed" }
+    else if (status == "withdrawn") { "Withdrawn" }
+    else if (status == "superseded") { "Superseded" }
+    else { status }
+}
+
+val safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:"
+
+val isSafe = fn(c:str):bool { len(string.split(safe, c)) > 1 }
+
+val percent = fn(c:str):str {
+    val hex = bytes.toHex(string.toBytes(c))
+    range(0, div(len(hex), 2)) /> map(fn(i) { "%" + hex[i * 2:i * 2 + 2] }) /> string.join
+}
+
+/**
+ * Encodes one path segment: ids contain characters such as `#` that would
+ * otherwise start a fragment and silently drop the rest.
+ */
+export val segment = fn(text:str):str {
+    string.chars(text) /> map(fn(c) { if (isSafe(c)) { c } else { percent(c) } }) /> string.join
+}

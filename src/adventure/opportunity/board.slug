@@ -1,0 +1,84 @@
+val sqlite = import("slug.db.sqlite")
+val std = import("slug.std")
+val {map} = std
+val engine = import("adventure.opportunity.engine")
+
+/**
+ * Read models for the Quest Board and Quest Detail: quests with the project
+ * and guild they belong to, and the recorded progress of a quest's conditions.
+ */
+export type Listing = {
+    quest: engine.Opportunity, projectName: str, guildId: str|nil, guildName: str|nil
+}
+
+export type Condition = {
+    name: str, satisfied: bool, evidenceObservationId: str|nil, satisfiedAt: num|nil,
+    collector: str|nil, observedAt: num|nil
+}
+
+type Row = {
+    id: str, key: str, generation: num, project_id: str, category: str, subject: str, size: str, status: str,
+    base_xp: num, rule: str, rule_version: num, current_value: str, target_value: str,
+    discovered_at: num, updated_at: num, reason: str|nil,
+    project_name: str, guild_id: str|nil, guild_name: str|nil
+}
+
+val select = "SELECT o.id, o.key, o.generation, o.project_id, o.category, o.subject, o.size, o.status, o.base_xp, o.rule, o.rule_version, o.current_value, o.target_value, o.discovered_at, o.updated_at, o.reason, p.name AS project_name, g.id AS guild_id, g.name AS guild_name FROM opportunity o JOIN project p ON p.id = o.project_id LEFT JOIN project_ownership w ON w.project_id = o.project_id AND w.to_at IS NULL LEFT JOIN guild g ON g.id = w.guild_id"
+
+val toListing = fn(r:Row):Listing {
+    {
+        quest: {
+            id: r.id, key: r.key, generation: r.generation, projectId: r.project_id, category: r.category,
+            subject: r.subject, size: r.size, status: r.status, baseXp: r.base_xp, rule: r.rule,
+            ruleVersion: r.rule_version, current: r.current_value, target: r.target_value,
+            discoveredAt: r.discovered_at, updatedAt: r.updated_at, reason: r.reason
+        },
+        projectName: r.project_name, guildId: r.guild_id, guildName: r.guild_name
+    }
+}
+
+/**
+ * Quests, richest first. Each filter is optional: a status list (empty for
+ * every status), a guild (its current projects) and a category.
+ */
+export val list = fn(db:sqlite.Database, statuses:list<str>, guildId:str|nil = nil, category:str|nil = nil):list<Listing> {
+    val rows = sqlite.query(db, "$select ORDER BY o.base_xp DESC, o.id") as list<Row>
+    rows /> map(toListing) /> std.filter(fn(l:Listing):bool {
+        (len(statuses) == 0 || std.contains(statuses, l.quest.status))
+            && (guildId == nil || l.guildId == guildId)
+            && (category == nil || l.quest.category == category)
+    })
+}
+
+export val find = fn(db:sqlite.Database, id:str):Listing|nil {
+    val rows = sqlite.query(db, "$select WHERE o.id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toListing(r)
+        _ => nil
+    }
+}
+
+type ConditionRow = {
+    name: str, satisfied: num, evidence_observation_id: str|nil, satisfied_at: num|nil,
+    collector: str|nil, observed_at: num|nil
+}
+
+/**
+ * Recorded progress, with the observation that satisfied each condition.
+ */
+export val conditions = fn(db:sqlite.Database, questId:str):list<Condition> {
+    (sqlite.query(db, "SELECT c.name, c.satisfied, c.evidence_observation_id, c.satisfied_at, o.collector, o.observed_at FROM opportunity_condition c LEFT JOIN observation o ON o.id = c.evidence_observation_id WHERE c.opportunity_id = ? ORDER BY c.name", questId) as list<ConditionRow>)
+        /> map(fn(r:ConditionRow):Condition {
+            {
+                name: r.name, satisfied: r.satisfied == 1, evidenceObservationId: r.evidence_observation_id,
+                satisfiedAt: r.satisfied_at, collector: r.collector, observedAt: r.observed_at
+            }
+        })
+}
+
+/**
+ * Earlier generations of the same quest and later ones, oldest first.
+ */
+export val generations = fn(db:sqlite.Database, key:str):list<Listing> {
+    (sqlite.query(db, "$select WHERE o.key = ? ORDER BY o.generation", key) as list<Row>) /> map(toListing)
+}

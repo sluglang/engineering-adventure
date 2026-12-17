@@ -162,7 +162,7 @@ export val forProject = fn(db:sqlite.Database, projectId:str, statuses:list<str>
  * at time `now`, and reports what changed. Safe to run repeatedly: it changes
  * nothing when nothing has changed.
  */
-export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.defaultPolicy):Summary {
+export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.policyFromConfig()):Summary {
     val context = evidence.contextFor(db, projectId, origin, now, policy, freshness)
     val candidates = candidatesOf(context)
     val existing = forProject(db, projectId)

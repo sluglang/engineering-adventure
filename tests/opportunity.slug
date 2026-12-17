@@ -321,3 +321,26 @@ export val aRaisedTargetAfterCompletionIsANewQuestThatPays = fn() {
     test.assertEqual(next.reason, nil)
     test.assertEqual(next.target, "3.3.6")
 }
+
+val board = import("adventure.opportunity.board")
+
+@test
+export val theBoardListsQuestsWithTheirCurrentGuildAndFilters = fn() {
+    val d = db.open(":memory:")
+    defer { sqlite.close(d) }
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    sqlite.exec(d, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at) VALUES ('q1', 'q1', 1, 'p1', 'dependency_upgrade', 'lib', 'minor', 'available', 15, 'dependency.minor', 1, '1.0', '1.1', 0, 0)")
+    sqlite.exec(d, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at) VALUES ('q2', 'q2', 1, 'p1', 'jvm_migration', 'jvm', 'lts', 'unverifiable', 200, 'jvm.lts_migration', 1, '17', '21', 0, 0)")
+    test.assertEqual(len(board.list(d, [])), 2)
+    test.assertEqual(board.list(d, ["available"])[0].quest.id, "q1")
+    test.assertEqual(board.list(d, [])[0].quest.id, "q2")
+    test.assertEqual(board.list(d, [], "g1")[0].guildName, "Underwriting")
+    test.assertEqual(len(board.list(d, [], "g2")), 0)
+    test.assertEqual(len(board.list(d, [], nil, "jvm_migration")), 1)
+    test.assertEqual((board.find(d, "q1") as board.Listing).projectName, "Engine")
+    test.assertEqual(board.find(d, "nope"), nil)
+    test.assertEqual(board.conditions(d, "q1"), [])
+}
