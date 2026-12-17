@@ -135,6 +135,15 @@ that undermines trust in "look it up in the docs".
 but surprising when building a template context from a typed record. A short
 note, or a documented idiom for "extend a record into a wider map", would help.
 
+### 15. `cfg` documentation says a bad value "leaves a string"; it actually throws
+`getting-started.md` says `cfg`'s fallback "controls basic string conversion, not
+validation. Conversion can fail and leave a string". On 0.10.0 with
+`[k] n = "abc"`, `cfg("k.n", 5)` throws `runtime error: expected num, got str:
+the configured value` at the call, and the static type of the result is `num`.
+That is the better behaviour (a loud, located error), but it contradicts the
+guide, and it made a defensive `match` on the result a compile error
+(`match case is unreachable`). **Suggestion:** update the guide to say it throws.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

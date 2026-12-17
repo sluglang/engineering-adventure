@@ -3,3 +3,15 @@
 db = "adventure.db"
 host = "127.0.0.1"
 port = 8080
+
+# How long an observation stays "known" before it is "stale", in hours.
+# `default_hours` applies to every kind without its own entry.
+[intelligence.freshness]
+default_hours = 168
+build_result = 24
+vulnerability = 24
+deployment_event = 48
+pull_request = 48
+source_revision = 48
+quality_gate = 48
+static_analysis_finding = 72

@@ -200,3 +200,8 @@ export val projectStateReportsNotApplicableKinds = fn() {
     val all = st.projectState(d, "p1", "simulated", 2000)
     test.assertEqual(len(all /> filter(fn(s:st.State):bool { s.status == "not_applicable" })), 2)
 }
+
+@test
+export val configuredPolicyMatchesTheDocumentedDefaults = fn() {
+    test.assertEqual(st.policyFromConfig(), st.defaultPolicy)
+}

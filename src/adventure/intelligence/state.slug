@@ -1,5 +1,5 @@
 val sqlite = import("slug.db.sqlite")
-val {map} = import("slug.std")
+val {map, reduce} = import("slug.std")
 val observation = import("adventure.intelligence.observation")
 val collection = import("adventure.intelligence.collection")
 val applicability = import("adventure.intelligence.applicability")
@@ -93,4 +93,25 @@ export val stateOf = fn(db:sqlite.Database, projectId:str, kind:str, origin:str,
  */
 export val projectState = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:Policy = defaultPolicy):list<State> {
     observation.kinds /> map(fn(kind:str):State { stateOf(db, projectId, kind, origin, now, policy) })
+}
+
+/**
+ * Builds the freshness policy from configuration, so it can change without a
+ * release. `intelligence.freshness.default_hours` sets the default and
+ * `intelligence.freshness.<kind>` (hours) overrides one kind. Values must be
+ * positive numbers; anything else fails loudly at startup rather than being
+ * silently ignored. The values in `slug.toml` equal `defaultPolicy`.
+ */
+export val policyFromConfig = fn():Policy {
+    val unset = -1
+    val positive = fn(key:str, n:num):num {
+        if (n > 0) { n } else { throw {type: "config", msg: "$key must be a positive number of hours"} }
+    }
+    val perKind = observation.kinds /> reduce({}, fn(acc:map<str, num>, kind:str):map<str, num> {
+        val key = "intelligence.freshness.$kind"
+        val hours = cfg(key, unset)
+        if (hours == unset) { acc } else { acc + {[kind]: positive(key, hours) * hour} }
+    })
+    val key = "intelligence.freshness.default_hours"
+    {defaultMaxAgeMs: positive(key, cfg(key, 168)) * hour, perKind: perKind}
 }

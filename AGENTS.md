@@ -34,7 +34,10 @@ failures before changing the environment.
   - `src/adventure/intelligence/collection.slug`: collection-run records
     (successes and failures, never erase observations).
   - `src/adventure/intelligence/state.slug`: derived state per project and
-    kind: known, stale, unknown, unavailable (not applicable is pending).
+    kind: known, stale, unknown, unavailable plus not_applicable.
+  - `src/adventure/intelligence/applicability.slug`: Game Master-declared
+    not-applicable aspects (never inferred). Freshness limits are configured
+    in `slug.toml` under `[intelligence.freshness]` (hours).
   - `src/adventure/web/`: `assets.slug` (embedded files), `view.slug`
     (shell, nav, page rendering), `app.slug` (routes, security headers).
   - `assets/`: `css/app.css` (hand-written design tokens and components),
@@ -60,6 +63,8 @@ Findings from the Milestone 1 probe:
 - A string search helper is missing; tests use `slug.bytes.find` on
   `toBytes` of both strings.
 - Annotate handler parameters as `http.Handler`/`http.Request`, not bare `fn`.
+- `cfg(key, 5)` throws when the configured value is not a number (the guide
+  says it leaves a string).
 - Doc blocks (`/** */`) need a `*` at the start of every non-empty line;
   the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.
