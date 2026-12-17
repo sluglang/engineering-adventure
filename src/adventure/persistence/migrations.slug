@@ -38,5 +38,12 @@ export val all:list<Migration> = [
             "CREATE TABLE collection_run (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES project(id), collector TEXT NOT NULL, kind TEXT NOT NULL, origin TEXT NOT NULL CHECK (origin IN ('real', 'simulated')), started_at INTEGER NOT NULL, finished_at INTEGER NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('succeeded', 'failed')), error TEXT, CHECK (started_at <= finished_at), CHECK ((outcome = 'failed') = (error IS NOT NULL)))",
             "CREATE INDEX collection_run_lookup ON collection_run (project_id, kind, origin, finished_at)"
         ]
+    },
+    {
+        version: 5,
+        name: "not-applicable-aspects",
+        statements: [
+            "CREATE TABLE project_not_applicable (project_id TEXT NOT NULL REFERENCES project(id), kind TEXT NOT NULL, declared_at INTEGER NOT NULL, reason TEXT NOT NULL, PRIMARY KEY (project_id, kind))"
+        ]
     }
 ]

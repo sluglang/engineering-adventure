@@ -6,6 +6,7 @@ val p = import("adventure.domain.portfolio")
 val obs = import("adventure.intelligence.observation")
 val col = import("adventure.intelligence.collection")
 val st = import("adventure.intelligence.state")
+val app = import("adventure.intelligence.applicability")
 
 val hour = 3600000
 val day = 24 * hour
@@ -143,4 +144,59 @@ export val projectStateCoversEveryKindAndIsolatesOrigins = fn() {
     test.assertEqual(len(all /> filter(fn(s:st.State):bool { s.status == "known" })), 1)
     val real = st.projectState(d, "p1", "real", 2000)
     test.assertEqual(len(real /> filter(fn(s:st.State):bool { s.status == "unknown" })), len(obs.kinds))
+}
+
+@test
+export val notApplicableWinsAndIsExplicit = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding + {kind: "jvm_version", payload: {build: "17"}})
+    test.assertEqual(st.stateOf(d, "p1", "jvm_version", "simulated", 2000).status, "known")
+    app.declareNotApplicable(d, "p1", "jvm_version", 1500, "Python service")
+    val s = st.stateOf(d, "p1", "jvm_version", "simulated", 2000)
+    test.assertEqual(s.status, "not_applicable")
+    test.assertEqual(s.observation, nil)
+    test.assertEqual(st.stateOf(d, "p1", "runtime_version", "simulated", 2000).status, "unknown")
+    test.assertEqual(len(obs.history(d, "p1", "jvm_version", "simulated")), 1)
+}
+
+@test
+export val clearingADeclarationRestoresTheState = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    obs.ingest(d, finding)
+    app.declareNotApplicable(d, "p1", "static_analysis_finding", 1500, "no source")
+    test.assertTrue(app.clear(d, "p1", "static_analysis_finding"))
+    test.assertFalse(app.clear(d, "p1", "static_analysis_finding"))
+    test.assertEqual(stateNow(d, 2000).status, "known")
+}
+
+@test
+export val redeclaringKeepsTheOriginalDeclaration = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    app.declareNotApplicable(d, "p1", "jvm_version", 100, "first")
+    app.declareNotApplicable(d, "p1", "jvm_version", 200, "second")
+    val all = app.declarations(d, "p1")
+    test.assertEqual(len(all), 1)
+    test.assertEqual(all[0].reason, "first")
+}
+
+@test
+export val rejectsBadDeclarations = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { app.declareNotApplicable(d, "p1", "weather", 1, "x") }, "applicability")
+    test.assertThrows(fn() { app.declareNotApplicable(d, "p1", "jvm_version", 1, "") }, "applicability")
+    test.assertThrows(fn() { app.declareNotApplicable(d, "missing", "jvm_version", 1, "x") })
+}
+
+@test
+export val projectStateReportsNotApplicableKinds = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    app.declareNotApplicable(d, "p1", "jvm_version", 1, "Python")
+    app.declareNotApplicable(d, "p1", "compilation_target", 1, "Python")
+    val all = st.projectState(d, "p1", "simulated", 2000)
+    test.assertEqual(len(all /> filter(fn(s:st.State):bool { s.status == "not_applicable" })), 2)
 }

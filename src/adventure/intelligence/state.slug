@@ -2,6 +2,7 @@ val sqlite = import("slug.db.sqlite")
 val {map} = import("slug.std")
 val observation = import("adventure.intelligence.observation")
 val collection = import("adventure.intelligence.collection")
+val applicability = import("adventure.intelligence.applicability")
 
 /**
  * Derived engineering state: what is currently known about one aspect (an
@@ -13,6 +14,8 @@ val collection = import("adventure.intelligence.collection")
  *   stale       an observation exists but is older than the freshness limit
  *   unknown     never observed, and no failed attempt to explain why
  *   unavailable never observed, and the latest collection attempt failed
+ *   not_applicable a Game Master declared the aspect does not apply to the
+ *               project (see `applicability`); this wins over everything else
  *
  * A collection failure never changes a known or stale status and never
  * removes the last observation: it is reported alongside, in `lastRunFailed`.
@@ -56,6 +59,12 @@ export val maxAgeFor = fn(policy:Policy, kind:str):num {
  * The state of one aspect of a project at time `now`.
  */
 export val stateOf = fn(db:sqlite.Database, projectId:str, kind:str, origin:str, now:num, policy:Policy = defaultPolicy):State {
+    if (applicability.isNotApplicable(db, projectId, kind)) {
+        return {
+            projectId: projectId, kind: kind, origin: origin, status: "not_applicable",
+            observation: nil, ageMs: nil, complete: nil, lastRun: nil, lastRunFailed: false
+        }
+    }
     val latest = observation.latest(db, projectId, kind, origin)
     val run = collection.lastRun(db, projectId, kind, origin)
     val failed = match run {

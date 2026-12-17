@@ -1,0 +1,40 @@
+val sqlite = import("slug.db.sqlite")
+val {map, contains} = import("slug.std")
+val observation = import("adventure.intelligence.observation")
+
+/**
+ * Declarations that an aspect (observation kind) does not apply to a project,
+ * for example a JVM version for a Python service. Declared explicitly by a
+ * Game Master rather than inferred, so a collector that merely fails to find
+ * something can never make that aspect disappear. A declaration applies to
+ * the project whatever the data origin. Declaring the same aspect again keeps
+ * the original declaration. Observations already stored are retained.
+ */
+export type Declaration = {projectId: str, kind: str, declaredAt: num, reason: str}
+
+type Row = {project_id: str, kind: str, declared_at: num, reason: str}
+
+val invalid = fn(msg:str):never { throw {type: "applicability", msg: msg} }
+
+export val declareNotApplicable = fn(db:sqlite.Database, projectId:str, kind:str, now:num, reason:str):nil {
+    if (!contains(observation.kinds, kind)) { invalid("unknown observation kind: $kind") }
+    if (len(reason) == 0) { invalid("a reason is required") }
+    sqlite.exec(db, "INSERT OR IGNORE INTO project_not_applicable (project_id, kind, declared_at, reason) VALUES (?, ?, ?, ?)", projectId, kind, now, reason)
+    nil
+}
+
+/**
+ * Withdraws a declaration. Returns whether one existed.
+ */
+export val clear = fn(db:sqlite.Database, projectId:str, kind:str):bool {
+    sqlite.exec(db, "DELETE FROM project_not_applicable WHERE project_id = ? AND kind = ?", projectId, kind) == 1
+}
+
+export val isNotApplicable = fn(db:sqlite.Database, projectId:str, kind:str):bool {
+    len(sqlite.query(db, "SELECT 1 AS present FROM project_not_applicable WHERE project_id = ? AND kind = ?", projectId, kind)) > 0
+}
+
+export val declarations = fn(db:sqlite.Database, projectId:str):list<Declaration> {
+    val rows = sqlite.query(db, "SELECT project_id, kind, declared_at, reason FROM project_not_applicable WHERE project_id = ? ORDER BY kind", projectId) as list<Row>
+    rows /> map(fn(r) { {projectId: r.project_id, kind: r.kind, declaredAt: r.declared_at, reason: r.reason} })
+}
