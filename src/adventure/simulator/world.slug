@@ -311,8 +311,9 @@ export val tick = fn(d:sqlite.Database, seed:num, tickNo:num, now:num):nil {
             /> filter(fn(k) { !(p.stack == "python" && k == "jvm_version") })
             /> each(fn(k) { observeOne(d, rng, p, tickNo, k, now) })
     })
-    if (tickNo == 30 && people.find(d, "tomas-reyes") != nil) { people.move(d, "tomas-reyes", "platform", now) }
-    if (tickNo == 45 && people.find(d, "ines-ward") != nil) { people.retire(d, "ines-ward", now) }
+    // Guarded so a Game Master having already retired or moved them cannot stop the demo advancing.
+    if (tickNo == 30 && people.findPublic(d, "tomas-reyes") != nil && people.currentGuild(d, "tomas-reyes") != "platform") { people.move(d, "tomas-reyes", "platform", now) }
+    if (tickNo == 45 && people.findPublic(d, "ines-ward") != nil) { people.retire(d, "ines-ward", now) }
     if (rng.below(100) < 3) {
         val p = rng.pick(roster) as RosterProject
         val owner = portfolio.currentOwner(d, p.id)

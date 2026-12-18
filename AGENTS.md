@@ -130,6 +130,9 @@ Findings from the Milestone 1 probe:
 - Annotate a `reduce` accumulator with a named type: an inline record type in
   the callback fails with "expected {..}, got {..} (generic A was inferred as ...)".
   Chain then index needs a `val` first: `xs /> filter(f)[0]` does not parse as intended.
+- A top-level name that matches an imported module (for example `export val
+  people` beside `val people = import(...)`) shadows the module; the compile
+  error appears in an importing file. Name page functions differently.
 - Doc blocks (`/** */`) are top level only (use `//` inside functions), need a `*`
   at the start of every non-empty line, and the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.

@@ -198,6 +198,15 @@ is rejected with "expected {last: num, ok: bool}, got {last: num, ok: bool}
 identically. Declaring `type Chain = {ok: bool, last: num}` and using the name
 works. The message gives no hint that the anonymous form is the problem.
 
+### 23. An export that shares a name with an import shadows the module, with a distant error
+Defining `export val people = fn(...)` in a module that also has
+`val people = import("adventure.domain.people")` made every `people.directory(...)`
+call fail. The error was "operator `[]` does not accept fn<str, {...}>" and was
+reported against a different file (the one importing this module, as
+"`pages.Ctx` cannot be resolved ... because it does not compile"). Nothing points
+at the name clash. A "this name shadows an import" diagnostic, or reporting the
+error in the file that contains it, would have saved a round trip.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**
