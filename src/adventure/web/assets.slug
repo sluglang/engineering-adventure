@@ -18,6 +18,7 @@ export val templates:map<str, str> = {
     "quest": str.fromBytes(asset("templates/quest.mustache")),
     "quest-list": str.fromBytes(asset("templates/quest-list.mustache")),
     "trading-post": str.fromBytes(asset("templates/trading-post.mustache")),
+    "hall-of-fame": str.fromBytes(asset("templates/hall-of-fame.mustache")),
     "guild-flyer": str.fromBytes(asset("templates/guild-flyer.mustache")),
     "admin-header": str.fromBytes(asset("templates/admin-header.mustache")),
     "admin-login": str.fromBytes(asset("templates/admin-login.mustache")),

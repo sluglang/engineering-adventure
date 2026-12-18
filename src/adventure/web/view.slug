@@ -38,6 +38,7 @@ val parsed:map<str, mustache.Template> = {
     "quest": mustache.parse(assets.templates["quest"] ?? ""),
     "quest-list": mustache.parse(assets.templates["quest-list"] ?? ""),
     "trading-post": mustache.parse(assets.templates["trading-post"] ?? ""),
+    "hall-of-fame": mustache.parse(assets.templates["hall-of-fame"] ?? ""),
     "guild-flyer": mustache.parse(assets.templates["guild-flyer"] ?? ""),
     "admin-header": mustache.parse(assets.templates["admin-header"] ?? ""),
     "admin-login": mustache.parse(assets.templates["admin-login"] ?? ""),

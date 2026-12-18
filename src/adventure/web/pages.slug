@@ -197,6 +197,53 @@ export val home = fn(ctx:Ctx):str {
     })
 }
 
+/**
+ * The guilds of a past season ranked by the XP they earned in it, with the
+ * season's champion(s). Season XP is attributed to the guild that owned the
+ * project at the time, so a later transfer cannot change a past result.
+ */
+val chronicle = fn(ctx:Ctx, s:season.Season):any {
+    val ranked = std.sort(
+        portfolio.listGuilds(ctx.db) /> map(fn(g:portfolio.Guild):{name: str, id: str, xp: num} { {name: g.name, id: g.id, xp: ledger.guildSeasonXp(ctx.db, g.id, s.id)} }),
+        fn(a:{name: str, id: str, xp: num}, b:{name: str, id: str, xp: num}):bool { a.xp > b.xp })
+    val top:num = if (len(ranked) > 0) { ranked[0].xp } else { 0 }
+    val champions = ranked /> filter(fn(r:{name: str, id: str, xp: num}):bool { top > 0 && r.xp == top })
+    val others = ranked /> filter(fn(r:{name: str, id: str, xp: num}):bool { top > 0 && r.xp < top && r.xp > 0 })
+    {
+        season: s.name, window: "${format.day(s.startsAt)} to ${format.day(s.endsAt)}",
+        hasChampion: len(champions) > 0, xp: top,
+        champions: champions /> map(fn(r:{name: str, id: str, xp: num}):any { {name: r.name, href: format.segment(r.id)} }),
+        hasOthers: len(others) > 0, others: others /> map(fn(r:{name: str, id: str, xp: num}):any { {name: r.name, xp: r.xp} })
+    }
+}
+
+export val hallOfFame = fn(ctx:Ctx):str {
+    val ranked = standings(ctx)
+    val ended = season.list(ctx.db) /> filter(fn(s:season.Season):bool { s.endsAt <= ctx.now })
+    val history:list<any> = std.sort(ended, fn(a:season.Season, b:season.Season):bool { a.endsAt > b.endsAt }) /> map(fn(s:season.Season):any { chronicle(ctx, s) })
+    val celebrations = feedItems(ctx, activity.recent(ctx.db, 8), achievement.recent(ctx.db, 8), 8)
+    view.page("hall-of-fame", "Hall of Fame", ctx.dataMode, "hall-of-fame", {
+        seasonName: seasonName(ctx), hasStandings: len(ranked) > 0,
+        standings: ranked /> map(fn(r:Standing):any { {name: r.guild.name, href: format.segment(r.guild.id), seasonXp: r.seasonXp} }),
+        hasHistory: len(history) > 0, history: history,
+        achievements: achievement.counts(ctx.db) /> map(fn(c:achievement.Count):any {
+            val recent = achievement.latestOf(ctx.db, c.definition.id, 4)
+            val held = if (c.definition.kind == "state") { ", ${c.heldNow} held now" } else { "" }
+            {
+                title: c.definition.title, description: c.definition.description,
+                kind: if (c.definition.kind == "state") { "state" } else { "event" },
+                summary: if (c.times == 0) { "Not yet earned." } else { "Earned ${c.times} " + (if (c.times == 1) { "time" } else { "times" }) + " by ${format.count(c.projects, "project")}$held." },
+                hasRecent: len(recent) > 0,
+                recent: recent /> map(fn(a:achievement.Award):any {
+                    val name:str = match portfolio.findProject(ctx.db, a.projectId) { nil => a.projectId; p => p.name }
+                    {name: name, href: format.segment(a.projectId), when: format.day(a.awardedAt)}
+                })
+            }
+        }),
+        hasRecent: len(celebrations) > 0, recent: feed(celebrations)
+    })
+}
+
 export val activityPage = fn(ctx:Ctx):str {
     val entries = feedItems(ctx, activity.recent(ctx.db, 50), achievement.recent(ctx.db, 50), 50)
     view.page("activity", "Activity", ctx.dataMode, "activity", {hasEntries: len(entries) > 0, feed: feed(entries)})

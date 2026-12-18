@@ -115,6 +115,32 @@ export val citedQuests = fn(db:sqlite.Database, a:Award):list<Cited> {
     }
 }
 
+/**
+ * How often each achievement has been earned across all projects, how many
+ * distinct projects have earned it, and how many hold it now (state
+ * achievements only). Never used to rank projects.
+ */
+export type Count = {definition: Definition, times: num, projects: num, heldNow: num}
+
+type CountRow = {achievement: str, times: num, projects: num, held: num}
+
+export val counts = fn(db:sqlite.Database):list<Count> {
+    val rows = sqlite.query(db, "SELECT a.achievement, COUNT(*) AS times, COUNT(DISTINCT a.project_id) AS projects, COALESCE(SUM(l.id IS NULL), 0) AS held FROM achievement_award a LEFT JOIN achievement_lapse l ON l.award_id = a.id GROUP BY a.achievement") as list<CountRow>
+    definitions /> map(fn(d:Definition):Count {
+        match find(rows, fn(r:CountRow):bool { r.achievement == d.id }) {
+            nil => {definition: d, times: 0, projects: 0, heldNow: 0}
+            r => {definition: d, times: r.times, projects: r.projects, heldNow: if (d.kind == "state") { r.held } else { 0 }}
+        }
+    })
+}
+
+/**
+ * The newest awards of one achievement.
+ */
+export val latestOf = fn(db:sqlite.Database, achievementId:str, limit:num = 5):list<Award> {
+    (sqlite.query(db, "$select WHERE a.achievement = ? ORDER BY a.awarded_at DESC, a.id DESC LIMIT ?", achievementId, limit) as list<Row>) /> map(toAward)
+}
+
 // Recording
 
 val day:num = 24 * 3600000

@@ -1,0 +1,44 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Hall of Fame</span>
+        <h1 id="page-title" class="headline-lg">Where the realm remembers</h1>
+        <p class="muted">Guild standings and championship history, the achievements projects have earned, and recent celebrations.</p>
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="standings-title">
+          <h2 id="standings-title" class="headline-sm">Standings: {{seasonName}}</h2>
+          {{#hasStandings}}
+          <ol class="standings">
+            {{#standings}}<li><a href="/guilds/{{href}}">{{name}}</a><span class="num-lg">{{seasonXp}} XP</span></li>{{/standings}}
+          </ol>
+          <p class="body-sm muted">The Grand Champion is the guild with the most season XP, earned while it owned the project.</p>
+          {{/hasStandings}}
+          {{^hasStandings}}<p class="muted">No guilds yet.</p>{{/hasStandings}}
+        </section>
+        <section class="card" aria-labelledby="history-title">
+          <h2 id="history-title" class="headline-sm">Championship history</h2>
+          {{#hasHistory}}
+          <ul class="plain history">
+            {{#history}}<li><div><strong>{{season}}</strong><p class="body-sm muted">{{window}}</p></div><div>{{#hasChampion}}<span class="pill good">Grand Champion</span> {{#champions}}<a href="/guilds/{{href}}">{{name}}</a> {{/champions}}<span class="num-sm">{{xp}} XP</span>{{#hasOthers}}<p class="body-sm muted">{{#others}}{{name}} {{xp}} XP · {{/others}}</p>{{/hasOthers}}{{/hasChampion}}{{^hasChampion}}<span class="muted">No XP was earned.</span>{{/hasChampion}}</div></li>{{/history}}
+          </ul>
+          {{/hasHistory}}
+          {{^hasHistory}}<p class="muted">No season has ended yet. When one does, its champion is recorded here and stays here.</p>{{/hasHistory}}
+        </section>
+      </div>
+      <section class="card" aria-labelledby="achievements-title">
+        <h2 id="achievements-title" class="headline-sm">Project achievements</h2>
+        <p class="body-sm muted">Earned by projects and kept by them, whichever guild owns them now. Projects are not ranked by how many they hold.</p>
+        <ul class="plain achievements">
+          {{#achievements}}<li><div><strong>{{title}}</strong> <span class="pill neutral">{{kind}}</span><p class="body-sm muted">{{description}}</p></div><div class="body-sm muted">{{summary}}{{#hasRecent}}<br>Recently: {{#recent}}<a href="/projects/{{href}}">{{name}}</a> ({{when}}) {{/recent}}{{/hasRecent}}</div></li>{{/achievements}}
+        </ul>
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="celebrations-title">
+          <h2 id="celebrations-title" class="headline-sm">Recent celebrations</h2>
+          {{#hasRecent}}{{{recent}}}{{/hasRecent}}
+          {{^hasRecent}}<p class="muted">Nothing to celebrate yet.</p>{{/hasRecent}}
+        </section>
+        <section class="card" aria-labelledby="honours-title">
+          <h2 id="honours-title" class="headline-sm">Individual honours</h2>
+          <p class="muted">Honours for people (peer nominations, mentoring, collaboration) will appear here, apart from the guild standings. They are opt-in, never ranked, and never worth XP.</p>
+        </section>
+      </div>

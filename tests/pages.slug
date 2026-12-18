@@ -307,3 +307,45 @@ export val achievementsAppearOnTheCharacterSheetAndInTheFeed = fn() {
     test.assertTrue(has(text(get(h, "/activity")), "earned the First Steps achievement"))
     test.assertTrue(has(text(get(h, "/")), "earned the First Steps achievement"))
 }
+
+@test
+export val hallOfFameShowsStandingsChampionsAndAchievements = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    defer { sqlite.close(d) }
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    seasons.create(d, "s0", "Season Zero", now - 30 * day, now - 10 * day)
+    seasons.create(d, "s1", "Season One", now - 10 * day, now + 20 * day)
+    observe(d, "dependency_inventory", now - 25 * day, inventory("3.1.12"))
+    cycle(d, now - 25 * day)
+    observe(d, "dependency_inventory", now - 24 * day, inventory("3.2.12"))
+    cycle(d, now - 24 * day)
+    // The project moves on, but the past championship stays with the guild that earned it.
+    p.transferProject(d, "p1", "g2", now - 5 * day)
+    val h = app.handler(d)
+    val r = get(h, "/hall-of-fame")
+    test.assertEqual(status(r), 200)
+    val page = text(r)
+    test.assertTrue(has(page, "Championship history"))
+    test.assertTrue(has(page, "Season Zero"))
+    test.assertTrue(has(page, "Grand Champion"))
+    test.assertTrue(has(page, "/guilds/g1"))
+    test.assertTrue(has(page, "15 XP"))
+    test.assertTrue(has(page, "Standings: Season One"))
+    test.assertTrue(has(page, "Zen Master"))
+    test.assertTrue(has(page, "Not yet earned."))
+    test.assertTrue(has(page, "Earned 1 time by 1 project."))
+    test.assertTrue(has(page, "Individual honours"))
+}
+
+@test
+export val hallOfFameWithNothingYetStillRenders = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    defer { sqlite.close(d) }
+    val page = text(get(app.handler(d), "/hall-of-fame"))
+    test.assertTrue(has(page, "No season has ended yet"))
+    test.assertTrue(has(page, "Nothing to celebrate yet."))
+}

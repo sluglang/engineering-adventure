@@ -31,7 +31,6 @@ val html = fn(status:num, body:str):http.Answer {
 
 val comingSoon:list<{key: str, path: str, title: str, message: str}> = [
     {key: "expeditions", path: "/expeditions", title: "Expeditions", message: "No expeditions have been launched."},
-    {key: "hall-of-fame", path: "/hall-of-fame", title: "Hall of Fame", message: "The Hall of Fame awaits its first champion."},
     {key: "me", path: "/me", title: "Trophy Cabinet", message: "Your honours will be displayed here."}
 ]
 
@@ -109,6 +108,7 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:acce
             {status: 303, headers: securityHeaders + {"location": "/trading-post/guilds/${format.segment(chosen)}"}, body: ""}
         }],
         ["GET", "/trading-post/guilds/*id", fn(request:http.Request):http.Response { found(pages.guildFlyer(context(), (request.params.id ?? "")), dataMode) }],
+        ["GET", "/hall-of-fame", fn(request:http.Request):http.Response { html(200, pages.hallOfFame(context())) }],
         ["GET", "/static/*rest", staticFile]
     ] + comingSoonRoutes + [
         ["GET", "/*rest", notFound(dataMode)]

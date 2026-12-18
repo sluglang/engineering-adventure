@@ -329,3 +329,8 @@ ul.compare .special { color: #a3321a; font: 700 15px/22px var(--font-mono); }
 .stack label { display: flex; flex-direction: column; gap: var(--xs); width: 100%; font: 700 11px/16px var(--font-body); letter-spacing: 0.5px; text-transform: uppercase; color: var(--on-surface-variant); }
 .stack input, .stack select { background: var(--surface-high); color: var(--on-surface); border: 1px solid var(--outline-variant); border-radius: var(--r); padding: var(--sm) var(--md); font: 400 14px/20px var(--font-body); min-height: 40px; text-transform: none; }
 td .filters { margin: 0; flex-wrap: nowrap; }
+
+/* Achievement lists: name and description beside the tally. */
+ul.achievements { margin-top: var(--md); }
+ul.achievements li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--md); align-items: start; }
+@media (max-width: 720px) { ul.achievements li { grid-template-columns: 1fr; } }
