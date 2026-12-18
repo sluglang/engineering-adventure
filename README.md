@@ -12,7 +12,7 @@ It is a server-rendered modular monolith: SQLite, Mustache templates, bundled
 fonts and icons, and no CDNs, Node toolchain or external services.
 
 > Status: early. The game engine and most of the interface are built and
-> tested; collectors for real data sources, expeditions and the Hall of Fame are
+> tested; collectors for real data sources, expeditions and individual honours are
 > not. See [What exists](#what-exists).
 
 ## Try it
@@ -106,7 +106,7 @@ Every non-trivial decision, with its rationale, is recorded in
   not-applicable aspects.
 - The opportunity engine, the completion engine, seasons, the XP ledger,
   project levels, project achievements (Zen Master, Legacy Slayer and more),
-  promotions with bonus XP, and the
+  promotions with bonus XP, the Hall of Fame, and the
   Game Master's Office.
 - Pages: Headquarters, Activity, Guild Hall and Guild HQ, the project directory
   and character sheet, the Quest Board and Quest Detail, and the Trading Post
@@ -114,8 +114,8 @@ Every non-trivial decision, with its rationale, is recorded in
 - A simulator for demos and tests.
 
 Not yet built: real collectors, guild and project management in the Office,
-expeditions, the Hall of Fame and honours, the spectator display, and the
-container packaging check.
+expeditions, individual honours and the Trophy Cabinet, the spectator display,
+and the container packaging check.
 
 ## Layout
 
