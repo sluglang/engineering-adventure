@@ -14,6 +14,7 @@ val engine = import("adventure.opportunity.engine")
 val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val promotion = import("adventure.game.promotion")
+val achievement = import("adventure.game.achievement")
 
 /**
  * Completion: settles quests from evidence and awards XP once. See
@@ -254,14 +255,14 @@ export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num,
 
 /**
  * One full cycle for a project: settle what the evidence supports, then
- * discover what is newly open. This is the unit collectors and the simulator
+ * discover what is newly open, then record any achievements that earned. This is the unit collectors and the simulator
  * run after ingesting observations.
  */
 export type Cycle = {completion: Summary, discovery: engine.Summary}
 
 export val cycle = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.policyFromConfig()):Cycle {
-    {
-        completion: evaluate(db, projectId, origin, now, policy, freshness),
-        discovery: engine.reconcile(db, projectId, origin, now, policy, freshness)
-    }
+    val settled = evaluate(db, projectId, origin, now, policy, freshness)
+    val discovered = engine.reconcile(db, projectId, origin, now, policy, freshness)
+    achievement.evaluate(db, projectId, origin, now, policy, freshness)
+    {completion: settled, discovery: discovered}
 }

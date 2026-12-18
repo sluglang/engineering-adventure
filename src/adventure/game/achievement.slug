@@ -1,0 +1,321 @@
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val string = import("slug.string")
+val {map, filter, reduce, contains, find} = import("slug.std")
+val atomic = import("adventure.persistence.atomic")
+val portfolio = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val state = import("adventure.intelligence.state")
+val applicability = import("adventure.intelligence.applicability")
+val policyModule = import("adventure.policy.policy")
+val version = import("adventure.policy.version")
+val evidence = import("adventure.opportunity.evidence")
+val engine = import("adventure.opportunity.engine")
+val season = import("adventure.game.season")
+
+/**
+ * Project achievements. See docs/decisions/2026-12-17-project-achievements.md.
+ *
+ * An award is a permanent, append-only record; a project can earn the same
+ * achievement again. State achievements (Zen Master) hold for a stretch that a
+ * lapse record ends; event achievements never lapse. Achievements give no XP
+ * and nothing reads them when scoring, discovering, completing or judging
+ * health. Evaluation derives everything from recorded history and runs inside
+ * the collection cycle.
+ */
+export type Definition = {id: str, title: str, description: str, art: str, kind: str}
+
+export val definitions:list<Definition> = [
+    {id: "zen-master", title: "Zen Master", kind: "state", art: "scroll",
+        description: "No outstanding quests, on complete and current data, held steadily."},
+    {id: "legacy-slayer", title: "Legacy Slayer", kind: "event", art: "ship",
+        description: "Eliminated the last of the project's unsupported technology."},
+    {id: "first-steps", title: "First Steps", kind: "event", art: "coin",
+        description: "The project's first verified improvement."},
+    {id: "giant-slayer", title: "Giant Slayer", kind: "event", art: "bug",
+        description: "Completed a major quest. Earned once per season."},
+    {id: "opportunist", title: "Opportunist", kind: "event", art: "coin",
+        description: "Completed a quest while a promotion was running. Earned once per season."},
+    {id: "well-rounded", title: "Well Rounded", kind: "event", art: "broom",
+        description: "Improved dependencies, the JVM and static analysis in one season."}
+]
+
+export val definitionOf = fn(id:str):Definition|nil { find(definitions, fn(d:Definition):bool { d.id == id }) }
+
+export type Award = {
+    id: num, projectId: str, achievement: str, guildId: str, seasonId: str|nil,
+    awardedAt: num, evidence: str, lapsedAt: num|nil
+}
+
+type Row = {
+    id: num, project_id: str, achievement: str, guild_id: str, season_id: str|nil,
+    awarded_at: num, evidence: str, lapsed_at: num|nil
+}
+
+val select = "SELECT a.id, a.project_id, a.achievement, a.guild_id, a.season_id, a.awarded_at, a.evidence, l.lapsed_at FROM achievement_award a LEFT JOIN achievement_lapse l ON l.award_id = a.id"
+
+val toAward = fn(r:Row):Award {
+    {
+        id: r.id, projectId: r.project_id, achievement: r.achievement, guildId: r.guild_id, seasonId: r.season_id,
+        awardedAt: r.awarded_at, evidence: r.evidence, lapsedAt: r.lapsed_at
+    }
+}
+
+/**
+ * A project's awards, oldest first.
+ */
+export val forProject = fn(db:sqlite.Database, projectId:str):list<Award> {
+    (sqlite.query(db, "$select WHERE a.project_id = ? ORDER BY a.awarded_at, a.id", projectId) as list<Row>) /> map(toAward)
+}
+
+/**
+ * The newest awards across every project, for the activity feed.
+ */
+export val recent = fn(db:sqlite.Database, limit:num = 20):list<Award> {
+    (sqlite.query(db, "$select ORDER BY a.awarded_at DESC, a.id DESC LIMIT ?", limit) as list<Row>) /> map(toAward)
+}
+
+/**
+ * Awards a guild's projects earned while the guild owned them.
+ */
+export val forGuild = fn(db:sqlite.Database, guildId:str, limit:num = 20):list<Award> {
+    (sqlite.query(db, "$select WHERE a.guild_id = ? ORDER BY a.awarded_at DESC, a.id DESC LIMIT ?", guildId, limit) as list<Row>) /> map(toAward)
+}
+
+/**
+ * How many times each achievement was earned by the project, and whether a
+ * state achievement is held now.
+ */
+export type Tally = {definition: Definition, times: num, heldNow: bool, awards: list<Award>}
+
+export val tallies = fn(awards:list<Award>):list<Tally> {
+    definitions
+        /> map(fn(d:Definition):Tally {
+            val mine = awards /> filter(fn(a:Award):bool { a.achievement == d.id })
+            {definition: d, times: len(mine), heldNow: d.kind == "state" && len(mine /> filter(fn(a:Award):bool { a.lapsedAt == nil })) > 0, awards: mine}
+        })
+        /> filter(fn(t:Tally):bool { t.times > 0 })
+}
+
+// Recording
+
+val day:num = 24 * 3600000
+
+val eventsEvidence = fn(ids:list<str>):str { json.stringify({events: ids}) }
+
+val record = fn(db:sqlite.Database, projectId:str, achievement:str, guildId:str, seasonId:str|nil, at:num, evidenceText:str):nil {
+    sqlite.exec(db, "INSERT INTO achievement_award (project_id, achievement, guild_id, season_id, awarded_at, evidence) VALUES (?, ?, ?, ?, ?, ?)",
+        projectId, achievement, guildId, seasonId, at, evidenceText)
+    nil
+}
+
+// Completed work, from the recorded events
+
+type Done = {id: str, at: num, category: str, current: str, subject: str, baseXp: num, promoXp: num, seasonId: str|nil}
+
+type DoneRow = {id: str, occurred_at: num, category: str, current_value: str, subject: str, base_xp: num, promo_xp: num, season_id: str|nil}
+
+val completions = fn(db:sqlite.Database, projectId:str):list<Done> {
+    val rows = sqlite.query(db, "SELECT e.id, e.occurred_at, o.category, o.current_value, o.subject, o.base_xp, COALESCE(l.promo_xp, 0) AS promo_xp, s.id AS season_id FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id LEFT JOIN xp_ledger l ON l.event_id = e.id LEFT JOIN season s ON s.starts_at <= e.occurred_at AND e.occurred_at < s.ends_at WHERE e.project_id = ? ORDER BY e.occurred_at, e.id", projectId) as list<DoneRow>
+    rows /> map(fn(r:DoneRow):Done {
+        {id: r.id, at: r.occurred_at, category: r.category, current: r.current_value, subject: r.subject, baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id}
+    })
+}
+
+val seasonsOf = fn(done:list<Done>):list<str|nil> {
+    done /> reduce([], fn(acc:list<str|nil>, d:Done):list<str|nil> {
+        if (contains(acc, d.seasonId)) { acc } else { acc :+ d.seasonId }
+    })
+}
+
+val earnedIn = fn(awards:list<Award>, achievement:str, seasonId:str|nil):bool {
+    find(awards, fn(a:Award):bool { a.achievement == achievement && a.seasonId == seasonId }) != nil
+}
+
+/**
+ * First Steps, Giant Slayer, Opportunist and Well Rounded: each is stamped
+ * with the time of the completion that earned it and the season it happened in.
+ */
+val fromCompletions = fn(db:sqlite.Database, projectId:str, guildId:str, awards:list<Award>, policy:policyModule.Policy):num {
+    val done = completions(db, projectId)
+    var made = 0
+    if (len(done) > 0 && find(awards, fn(a:Award):bool { a.achievement == "first-steps" }) == nil) {
+        val first = done[0]
+        record(db, projectId, "first-steps", guildId, first.seasonId, first.at, eventsEvidence([first.id]))
+        made = made + 1
+    }
+    seasonsOf(done) /> map(fn(sid:str|nil):nil {
+        val here = done /> filter(fn(d:Done):bool { d.seasonId == sid })
+        val firstWhere = fn(holds:fn<bool, Done>):Done|nil { find(here, holds) }
+        if (!earnedIn(awards, "giant-slayer", sid)) {
+            match firstWhere(fn(d:Done):bool { d.baseXp >= policy.bigQuestXp }) {
+                nil => nil
+                d => {
+                    record(db, projectId, "giant-slayer", guildId, sid, d.at, eventsEvidence([d.id]))
+                    made = made + 1
+                    nil
+                }
+            }
+        }
+        if (!earnedIn(awards, "opportunist", sid)) {
+            match firstWhere(fn(d:Done):bool { d.promoXp > 0 }) {
+                nil => nil
+                d => {
+                    record(db, projectId, "opportunist", guildId, sid, d.at, eventsEvidence([d.id]))
+                    made = made + 1
+                    nil
+                }
+            }
+        }
+        if (!earnedIn(awards, "well-rounded", sid)) {
+            val categories = ["dependency_upgrade", "jvm_migration", "static_analysis_finding"]
+            val firsts = categories /> map(fn(c:str):Done|nil { firstWhere(fn(d:Done):bool { d.category == c }) })
+            if (len(firsts /> filter(fn(f:Done|nil):bool { f != nil })) == 3) {
+                val picked = firsts /> map(fn(f:Done|nil):Done { f as Done })
+                val last = picked /> reduce(picked[0], fn(best:Done, d:Done):Done { if (d.at > best.at) { d } else { best } })
+                record(db, projectId, "well-rounded", guildId, sid, last.at, eventsEvidence(picked /> map(fn(d:Done):str { d.id })))
+                made = made + 1
+            }
+        }
+        nil
+    })
+    made
+}
+
+// Legacy Slayer
+
+val startedLegacy = fn(d:Done, policy:policyModule.Policy):bool {
+    if (d.category == "jvm_migration") {
+        match policy.legacyJvmBelow {
+            nil => false
+            below => (string.toInt(d.current) ?? 0) < below
+        }
+    } else if (d.category == "dependency_upgrade") {
+        match policy.legacyDependencies[d.subject] {
+            nil => false
+            limit => version.isBelow(d.current, limit)
+        }
+    } else { false }
+}
+
+val consumed = fn(awards:list<Award>):list<str> {
+    awards /> filter(fn(a:Award):bool { a.achievement == "legacy-slayer" }) /> reduce([], fn(acc:list<str>, a:Award):list<str> {
+        val body = json.parse(a.evidence) as map<str, json.Json>
+        acc + (body["events"] as list<str>)
+    })
+}
+
+/**
+ * True when the latest trustworthy observations hold no legacy technology.
+ * False when that cannot be concluded, so a stale aspect delays the award.
+ */
+val noLegacyRemains = fn(c:evidence.Context, policy:policyModule.Policy):bool {
+    val clearOf = fn(s:state.State, remaining:fn<bool>):bool {
+        if (s.status == "not_applicable") { true } else if (!evidence.usable(s)) { false } else { !remaining() }
+    }
+    val jvmLegacy = fn():bool {
+        match policy.legacyJvmBelow {
+            nil => false
+            below => evidence.lowestJvm(c) < below
+        }
+    }
+    val depLegacy = fn():bool {
+        evidence.depsOf(c) /> filter(fn(d:evidence.Dep):bool {
+            match policy.legacyDependencies[d.name] {
+                nil => false
+                limit => version.isBelow(d.version, limit)
+            }
+        }) /> len > 0
+    }
+    clearOf(c.jvm, jvmLegacy) && clearOf(c.deps, depLegacy)
+}
+
+val fromLegacy = fn(db:sqlite.Database, projectId:str, guildId:str, awards:list<Award>, c:evidence.Context, now:num, policy:policyModule.Policy):num {
+    val used = consumed(awards)
+    val fresh = completions(db, projectId) /> filter(fn(d:Done):bool { startedLegacy(d, policy) && !contains(used, d.id) })
+    if (len(fresh) == 0 || !noLegacyRemains(c, policy)) { return 0 }
+    val seasonId = match season.at(db, now) { nil => nil; s => s.id }
+    record(db, projectId, "legacy-slayer", guildId, seasonId, now, eventsEvidence(fresh /> map(fn(d:Done):str { d.id })))
+    1
+}
+
+// Zen Master
+
+val aspects:list<str> = ["dependency_inventory", "jvm_version", "static_analysis_finding"]
+
+val openStatuses:list<str> = ["available", "partially_satisfied", "unverifiable"]
+
+type Chain = {ok: bool, last: num}
+
+/**
+ * True when `kind` was known (observed, complete, and never longer than its
+ * freshness limit between observations) across the whole window.
+ */
+val knownThroughout = fn(db:sqlite.Database, projectId:str, kind:str, origin:str, from:num, now:num, freshness:state.Policy):bool {
+    val limit = state.maxAgeFor(freshness, kind)
+    val ascending = observation.history(db, projectId, kind, origin) /> reduce([], fn(acc:list<observation.Observation>, o:observation.Observation):list<observation.Observation> { o +: acc })
+    val before = ascending /> filter(fn(o:observation.Observation):bool { o.observedAt <= from })
+    if (len(before) == 0) { return false }
+    val start = before[len(before) - 1]
+    val chain = ascending /> filter(fn(o:observation.Observation):bool { o.observedAt >= start.observedAt && o.observedAt <= now })
+    if (from - start.observedAt > limit || now - chain[len(chain) - 1].observedAt > limit) { return false }
+    val initial:Chain = {ok: true, last: start.observedAt}
+    val steady = chain /> reduce(initial, fn(acc:Chain, o:observation.Observation):Chain {
+        {ok: acc.ok && o.complete && o.observedAt - acc.last <= limit, last: o.observedAt}
+    })
+    steady.ok
+}
+
+/**
+ * The steady-state test: no quest open at any moment of the window, and every
+ * aspect not declared not applicable known throughout, with at least one such
+ * aspect. A declaration has no history, so a declared aspect is exempt for the
+ * whole window.
+ */
+val steadyFor = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy):bool {
+    val from = now - policy.zenHoldDays * day
+    val wasOpen = engine.forProject(db, projectId) /> filter(fn(q:engine.Opportunity):bool {
+        val end = if (contains(openStatuses, q.status)) { now + 1 } else { q.updatedAt }
+        q.discoveredAt <= now && end > from
+    })
+    if (len(wasOpen) > 0) { return false }
+    val applicable = aspects /> filter(fn(k:str):bool { !applicability.isNotApplicable(db, projectId, k) })
+    len(applicable) > 0 && len(applicable /> filter(fn(k:str):bool { !knownThroughout(db, projectId, k, origin, from, now, freshness) })) == 0
+}
+
+val fromZen = fn(db:sqlite.Database, projectId:str, guildId:str, awards:list<Award>, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy):num {
+    val held = awards /> filter(fn(a:Award):bool { a.achievement == "zen-master" && a.lapsedAt == nil })
+    val actionable = engine.forProject(db, projectId, ["available", "partially_satisfied"])
+    match held {
+        [a, ..._] => {
+            if (len(actionable) > 0) {
+                sqlite.exec(db, "INSERT OR IGNORE INTO achievement_lapse (award_id, lapsed_at, evidence) VALUES (?, ?, ?)",
+                    a.id, now, json.stringify({quests: actionable /> map(fn(q:engine.Opportunity):str { q.id })}))
+            }
+            0
+        }
+        _ => {
+            if (len(actionable) == 0 && steadyFor(db, projectId, origin, now, policy, freshness)) {
+                val seasonId = match season.at(db, now) { nil => nil; s => s.id }
+                record(db, projectId, "zen-master", guildId, seasonId, now, json.stringify({windowDays: policy.zenHoldDays, from: now - policy.zenHoldDays * day, to: now}))
+                1
+            } else { 0 }
+        }
+    }
+}
+
+/**
+ * Evaluates every achievement for a project at `now` and records what it has
+ * newly earned or lapsed. Safe to repeat. Returns how many awards it made.
+ */
+export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.policyFromConfig()):num {
+    val guildId = portfolio.ownerAt(db, projectId, now) ?? (portfolio.currentOwner(db, projectId) ?? "")
+    if (guildId == "") { return 0 }
+    atomic.atomically(db, fn(d:sqlite.Database):num {
+        val awards = forProject(d, projectId)
+        val context = evidence.contextFor(d, projectId, origin, now, policy, freshness)
+        fromCompletions(d, projectId, guildId, awards, policy)
+            + fromLegacy(d, projectId, guildId, awards, context, now, policy)
+            + fromZen(d, projectId, guildId, awards, origin, now, policy, freshness)
+    })
+}

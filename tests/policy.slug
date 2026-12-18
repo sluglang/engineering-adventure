@@ -95,3 +95,29 @@ export val levelLaddersAreValidated = fn() {
     test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = [0, 10]\ntitles = [\"A\", \"\"]")) }, "policy")
     test.assertThrows(fn() { policy.parse(withLevels("[levels]\nthresholds = []\ntitles = []")) }, "policy")
 }
+
+@test
+export val achievementAndLegacySettingsHaveDefaultsAndCanBeSet = fn() {
+    val shipped = policy.defaults()
+    test.assertEqual(shipped.zenHoldDays, 14)
+    test.assertEqual(shipped.bigQuestXp, 50)
+    test.assertEqual(shipped.legacyJvmBelow, 17)
+    val plain = policy.parse(minimal)
+    test.assertEqual(plain.zenHoldDays, 14)
+    test.assertEqual(plain.legacyJvmBelow, nil)
+    test.assertEqual(plain.legacyDependencies, {})
+    val set = policy.parse(minimal + "\n[achievements]\nzen_hold_days = 3\nbig_quest_xp = 20\n[legacy]\njvm_below = 11\n")
+    test.assertEqual(set.zenHoldDays, 3)
+    test.assertEqual(set.bigQuestXp, 20)
+    test.assertEqual(set.legacyJvmBelow, 11)
+    val limited = policy.parse(minimal + "[dependencies.\"c:d\"]\ntarget = \"2.0.0\"\nlegacy_below = \"1.5.0\"\n")
+    test.assertEqual(limited.legacyDependencies, {"c:d": "1.5.0"})
+}
+
+@test
+export val rejectsBadAchievementSettings = fn() {
+    test.assertThrows(fn() { policy.parse(minimal + "\n[achievements]\nzen_hold_days = 0\n") }, "policy")
+    test.assertThrows(fn() { policy.parse(minimal + "\n[achievements]\nbig_quest_xp = \"lots\"\n") }, "policy")
+    test.assertThrows(fn() { policy.parse(minimal + "\n[legacy]\njvm_below = 2\n") }, "policy")
+    test.assertThrows(fn() { policy.parse(minimal + "[dependencies.\"c:d\"]\ntarget = \"2.0.0\"\nlegacy_below = 7\n") }, "policy")
+}

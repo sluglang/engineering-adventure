@@ -1,0 +1,290 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val {each, range, map, filter} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val obs = import("adventure.intelligence.observation")
+val applicability = import("adventure.intelligence.applicability")
+val seasons = import("adventure.game.season")
+val promotion = import("adventure.game.promotion")
+val achievement = import("adventure.game.achievement")
+val completion = import("adventure.opportunity.completion")
+val policyModule = import("adventure.policy.policy")
+
+val hour = 3600000
+val day = 24 * hour
+val policy = policyModule.defaults()
+val spring = "org.springframework.boot:spring-boot-starter-web"
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    p.createProject(d, "p1", "Engine", "g1", 0)
+    seasons.create(d, "s1", "Season I", 0, 20 * day)
+    seasons.create(d, "s2", "Season II", 20 * day, 40 * day)
+    d
+}
+
+val observe = fn(d:sqlite.Database, kind:str, at:num, payload:map<str, any>) {
+    obs.ingest(d, {
+        projectId: "p1", collector: "sim", kind: kind, origin: "simulated",
+        observedAt: at, collectedAt: at + 1, revision: nil, complete: true, payload: payload as map<str, json.Json>
+    })
+}
+
+val cycle = fn(d:sqlite.Database, now:num, pol:policyModule.Policy = policy) {
+    completion.cycle(d, "p1", "simulated", now, pol)
+}
+
+val bug = fn(id:str):map<str, any> { {id: id, severity: "critical", rule: "r", status: "open"} }
+val critical = bug("f1")
+
+// Observes all three aspects at day `n`, then runs a cycle.
+val visit = fn(d:sqlite.Database, n:num, deps:str = "3.2.12", jvm:str = "21", findings:list<map<str, any>> = []) {
+    val at = n * day
+    observe(d, "dependency_inventory", at, {dependencies: [{name: spring, version: deps, direct: true}]})
+    observe(d, "jvm_version", at, {build: jvm, target: jvm, runtime: jvm})
+    observe(d, "static_analysis_finding", at, {analysisFingerprint: "fp", findings: findings})
+    cycle(d, at)
+}
+
+val every = fn(d:sqlite.Database, from:num, to:num, step:num) {
+    range(0, (to - from) / step + 1) /> each(fn(i:num) { visit(d, from + i * step) })
+}
+
+val named = fn(d:sqlite.Database, id:str):list<achievement.Award> {
+    achievement.forProject(d, "p1") /> filter(fn(a:achievement.Award):bool { a.achievement == id })
+}
+
+val earned = fn(d:sqlite.Database):list<str> {
+    achievement.forProject(d, "p1") /> map(fn(a:achievement.Award):str { a.achievement })
+}
+
+val tally = fn(d:sqlite.Database, id:str):achievement.Tally {
+    val found = achievement.tallies(achievement.forProject(d, "p1")) /> filter(fn(t:achievement.Tally):bool { t.definition.id == id })
+    found[0]
+}
+
+// Zen Master
+
+@test
+export val zenMasterNeedsASteadyPeriodBeforeItIsAwarded = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    every(d, 0, 12, 2)
+    test.assertEqual(named(d, "zen-master"), [])
+    every(d, 14, 14, 2)
+    val zen = named(d, "zen-master")
+    test.assertEqual(len(zen), 1)
+    test.assertEqual(zen[0].awardedAt, 14 * day)
+    test.assertEqual(zen[0].guildId, "g1")
+    test.assertEqual(zen[0].seasonId, "s1")
+    // Evaluating again changes nothing.
+    every(d, 14, 18, 2)
+    test.assertEqual(len(named(d, "zen-master")), 1)
+    test.assertTrue(tally(d, "zen-master").heldNow)
+}
+
+@test
+export val zenMasterLapsesOnRealWorkAndCanBeEarnedAgain = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    every(d, 0, 14, 2)
+    visit(d, 16, "3.1.12")
+    test.assertEqual(named(d, "zen-master")[0].lapsedAt, 16 * day)
+    test.assertFalse(tally(d, "zen-master").heldNow)
+    // Fixing it earns XP, but the achievement waits for a fresh steady period.
+    every(d, 18, 30, 2)
+    test.assertEqual(len(named(d, "zen-master")), 1)
+    every(d, 32, 32, 2)
+    val zen = named(d, "zen-master")
+    test.assertEqual(len(zen), 2)
+    test.assertEqual(zen[1].awardedAt, 32 * day)
+    test.assertEqual(zen[1].seasonId, "s2")
+    test.assertEqual(tally(d, "zen-master").times, 2)
+    test.assertTrue(tally(d, "zen-master").heldNow)
+}
+
+@test
+export val missingDataNeitherLapsesNorEarnsZenMaster = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    every(d, 0, 14, 2)
+    // The collectors go quiet: everything goes stale, nothing is lost.
+    cycle(d, 30 * day)
+    test.assertEqual(len(named(d, "zen-master")), 1)
+    test.assertEqual(named(d, "zen-master")[0].lapsedAt, nil)
+}
+
+@test
+export val zenMasterNeedsKnownDataThroughoutTheWindow = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    // A gap longer than the freshness limit inside the window breaks it.
+    every(d, 0, 4, 2)
+    every(d, 14, 14, 2)
+    test.assertEqual(named(d, "zen-master"), [])
+}
+
+@test
+export val declaringEverythingNotApplicableDoesNotEarnZenMaster = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    ["dependency_inventory", "jvm_version", "static_analysis_finding"] /> each(fn(k:str) { applicability.declareNotApplicable(d, "p1", k, 0, "none") })
+    cycle(d, 20 * day)
+    test.assertEqual(named(d, "zen-master"), [])
+}
+
+@test
+export val anOpenQuestKeepsZenMasterAway = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    every(d, 0, 12, 2)
+    visit(d, 14, "3.1.12")
+    test.assertEqual(named(d, "zen-master"), [])
+}
+
+// Event achievements
+
+@test
+export val firstStepsAndGiantSlayerComeFromCompletions = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    visit(d, 0, "3.1.12")
+    visit(d, 2, "3.2.12")
+    test.assertEqual(earned(d), ["first-steps"])
+    visit(d, 3, "3.2.12", "21", [critical])
+    visit(d, 4, "3.2.12", "21", [])
+    test.assertEqual(earned(d), ["first-steps", "giant-slayer"])
+    test.assertEqual(named(d, "giant-slayer")[0].awardedAt, 4 * day)
+    // A second big completion in the same season earns nothing more...
+    visit(d, 5, "3.2.12", "21", [bug("f2")])
+    visit(d, 6, "3.2.12", "21", [])
+    test.assertEqual(len(named(d, "giant-slayer")), 1)
+    // ...but one in the next season does.
+    visit(d, 21, "3.2.12", "21", [bug("f3")])
+    visit(d, 22, "3.2.12", "21", [])
+    test.assertEqual(len(named(d, "giant-slayer")), 2)
+    test.assertEqual(named(d, "giant-slayer")[1].seasonId, "s2")
+}
+
+@test
+export val opportunistNeedsAPromotionBonus = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    visit(d, 0, "3.1.12")
+    visit(d, 2, "3.2.12")
+    test.assertEqual(named(d, "opportunist"), [])
+    promotion.create(d, {
+        id: "all", name: "Everything", blurb: "x", cadence: "special", startsAt: 3 * day, endsAt: 30 * day,
+        multiplierPercent: 200, fixedBonus: nil, theme: nil, art: nil, graceHours: 0,
+        categories: [], rules: [], subjects: [], projects: [], guilds: []
+    }, 0)
+    visit(d, 4, "3.2.12", "21", [critical])
+    visit(d, 5, "3.2.12", "21", [])
+    test.assertEqual(len(named(d, "opportunist")), 1)
+}
+
+@test
+export val wellRoundedNeedsAllThreeCategoriesInOneSeason = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    visit(d, 0, "3.1.12", "11", [critical])
+    visit(d, 1, "3.2.12", "11", [critical])
+    visit(d, 2, "3.2.12", "21", [critical])
+    test.assertEqual(named(d, "well-rounded"), [])
+    visit(d, 3, "3.2.12", "21", [])
+    val won = named(d, "well-rounded")
+    test.assertEqual(len(won), 1)
+    test.assertEqual(won[0].awardedAt, 3 * day)
+}
+
+// Legacy Slayer
+
+@test
+export val legacySlayerNeedsTheLegacyToBeGoneAndTheDataToBeTrustworthy = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    visit(d, 0, "3.2.12", "11")
+    visit(d, 1, "3.2.12", "21")
+    test.assertEqual(len(named(d, "legacy-slayer")), 1)
+    test.assertEqual(named(d, "legacy-slayer")[0].awardedAt, 1 * day)
+    // The same completion is never counted twice.
+    visit(d, 2)
+    visit(d, 3)
+    test.assertEqual(len(named(d, "legacy-slayer")), 1)
+}
+
+@test
+export val legacySlayerWaitsWhileOtherLegacyRemains = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val strict = policy + {legacyDependencies: {[spring]: "3.0.0"}}
+    observe(d, "jvm_version", 0, {build: "11", target: "11", runtime: "11"})
+    observe(d, "dependency_inventory", 0, {dependencies: [{name: spring, version: "2.7.0", direct: true}]})
+    cycle(d, 0, strict)
+    observe(d, "jvm_version", day, {build: "21", target: "21", runtime: "21"})
+    observe(d, "dependency_inventory", day, {dependencies: [{name: spring, version: "2.7.0", direct: true}]})
+    cycle(d, day, strict)
+    test.assertEqual(named(d, "legacy-slayer"), [])
+    observe(d, "jvm_version", 2 * day, {build: "21", target: "21", runtime: "21"})
+    observe(d, "dependency_inventory", 2 * day, {dependencies: [{name: spring, version: "3.2.12", direct: true}]})
+    cycle(d, 2 * day, strict)
+    test.assertEqual(len(named(d, "legacy-slayer")), 1)
+}
+
+@test
+export val withoutALegacySectionNothingIsLegacy = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val none = policy + {legacyJvmBelow: nil}
+    observe(d, "jvm_version", 0, {build: "11", target: "11", runtime: "11"})
+    observe(d, "dependency_inventory", 0, {dependencies: [{name: spring, version: "3.2.12", direct: true}]})
+    cycle(d, 0, none)
+    observe(d, "jvm_version", day, {build: "21", target: "21", runtime: "21"})
+    cycle(d, day, none)
+    test.assertEqual(named(d, "legacy-slayer"), [])
+}
+
+// Permanence
+
+@test
+export val achievementsStayWithTheProjectWhenOwnershipChanges = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    visit(d, 0, "3.1.12")
+    visit(d, 2, "3.2.12")
+    val before = achievement.forProject(d, "p1")
+    p.transferProject(d, "p1", "g2", 3 * day)
+    visit(d, 4, "3.2.12", "21", [critical])
+    visit(d, 5, "3.2.12", "21", [])
+    val after = achievement.forProject(d, "p1")
+    test.assertEqual(after[0], before[0])
+    test.assertEqual(after[0].guildId, "g1")
+    test.assertEqual(achievement.forProject(d, "p1")[len(after) - 1].guildId, "g2")
+}
+
+@test
+export val awardsAndLapsesCannotBeChangedOrRemoved = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    every(d, 0, 14, 2)
+    visit(d, 16, "3.1.12")
+    test.assertThrows(fn() { sqlite.exec(d, "UPDATE achievement_award SET achievement = 'x'") })
+    test.assertThrows(fn() { sqlite.exec(d, "DELETE FROM achievement_award") })
+    test.assertThrows(fn() { sqlite.exec(d, "UPDATE achievement_lapse SET lapsed_at = 0") })
+    test.assertThrows(fn() { sqlite.exec(d, "DELETE FROM achievement_lapse") })
+}
+
+@test
+export val achievementsNeverChangeXp = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    visit(d, 0, "3.1.12")
+    visit(d, 2, "3.2.12")
+    val rows = sqlite.query(d, "SELECT COALESCE(SUM(base_xp + promo_xp), 0) AS n FROM xp_ledger") as list<{n: num}>
+    test.assertEqual(rows[0].n, 15)
+}

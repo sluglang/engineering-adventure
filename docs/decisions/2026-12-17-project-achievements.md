@@ -1,6 +1,6 @@
 # Project achievements
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -155,10 +155,13 @@ mechanism and its own record. And the set is small; the brief's list is a
 starting point, and further achievements are new definitions, not new
 architecture.
 
-The steady-state check relies on a closed quest's last-update time marking when
-it was closed. Implementation must verify that no later write moves it, and if
-one can, add an explicit closing time in the migration rather than weaken the
-check. In the demo, the simulated clock compresses time, so `zen_hold_days` may
+The steady-state check treats a closed quest's last-update time as when it was
+closed. This was checked against the code: a completed, withdrawn or superseded
+quest is written only at the moment it closes, and the one later write, discovery
+reviving a withdrawn quest, reopens it, which makes the check stricter rather
+than looser. No explicit closing time is needed. A declaration of not applicable
+has no history, so a currently declared aspect is treated as exempt across the
+whole window. In the demo, the simulated clock compresses time, so `zen_hold_days` may
 need a smaller value in the demo configuration for the achievement to appear.
 
 Code, tests and documentation to keep aligned: the migration, a new

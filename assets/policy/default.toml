@@ -26,6 +26,19 @@ version = 1
 thresholds = [0, 50, 150, 350, 700, 1200, 2000, 3500]
 titles = ["Novice", "Apprentice", "Journeyman", "Adept", "Expert", "Master", "Grandmaster", "Legend"]
 
+# Achievements. `zen_hold_days`: how long a project must stay free of open
+# quests, with fresh data, before it earns Zen Master. `big_quest_xp`: the base
+# XP at which a completed quest counts towards Giant Slayer.
+[achievements]
+zen_hold_days = 14
+big_quest_xp = 50
+
+# Legacy technology, for the Legacy Slayer achievement. A JVM older than
+# `jvm_below` is legacy; a dependency entry may set `legacy_below` the same way.
+# Leave this section out and nothing is legacy.
+[legacy]
+jvm_below = 17
+
 # The approved Java LTS release (major version).
 [jvm]
 approved_lts = 21

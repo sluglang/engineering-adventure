@@ -94,5 +94,18 @@ export val all:list<Migration> = [
             "CREATE TRIGGER admin_audit_no_update BEFORE UPDATE ON admin_audit BEGIN SELECT RAISE(ABORT, 'admin_audit is append-only'); END",
             "CREATE TRIGGER admin_audit_no_delete BEFORE DELETE ON admin_audit BEGIN SELECT RAISE(ABORT, 'admin_audit is append-only'); END"
         ]
+    },
+    {
+        version: 11,
+        name: "project-achievements",
+        statements: [
+            "CREATE TABLE achievement_award (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES project(id), achievement TEXT NOT NULL, guild_id TEXT NOT NULL REFERENCES guild(id), season_id TEXT REFERENCES season(id), awarded_at INTEGER NOT NULL, evidence TEXT NOT NULL)",
+            "CREATE INDEX achievement_award_project ON achievement_award (project_id, achievement, awarded_at)",
+            "CREATE TABLE achievement_lapse (id INTEGER PRIMARY KEY AUTOINCREMENT, award_id INTEGER NOT NULL UNIQUE REFERENCES achievement_award(id), lapsed_at INTEGER NOT NULL, evidence TEXT NOT NULL)",
+            "CREATE TRIGGER achievement_award_no_update BEFORE UPDATE ON achievement_award BEGIN SELECT RAISE(ABORT, 'achievement_award is append-only'); END",
+            "CREATE TRIGGER achievement_award_no_delete BEFORE DELETE ON achievement_award BEGIN SELECT RAISE(ABORT, 'achievement_award is append-only'); END",
+            "CREATE TRIGGER achievement_lapse_no_update BEFORE UPDATE ON achievement_lapse BEGIN SELECT RAISE(ABORT, 'achievement_lapse is append-only'); END",
+            "CREATE TRIGGER achievement_lapse_no_delete BEFORE DELETE ON achievement_lapse BEGIN SELECT RAISE(ABORT, 'achievement_lapse is append-only'); END"
+        ]
     }
 ]

@@ -17,7 +17,11 @@ export type Policy = {
     levels: list<Level>,
     rules: map<str, num>,
     jvmApprovedLts: num,
-    dependencyTargets: map<str, str>
+    dependencyTargets: map<str, str>,
+    zenHoldDays: num,
+    bigQuestXp: num,
+    legacyJvmBelow: num|nil,
+    legacyDependencies: map<str, str>
 }
 
 export val requiredRules:list<str> = [
@@ -61,6 +65,28 @@ val levelsOf = fn(doc:map<str, toml.Toml>):list<Level> {
     levels
 }
 
+val optionalSection = fn(doc:map<str, toml.Toml>, name:str):map<str, toml.Toml> {
+    match doc[name] {
+        nil => {}
+        m:map => m as map<str, toml.Toml>
+        _ => bad("[$name] must be a table")
+    }
+}
+
+/**
+ * The version below which a dependency counts as legacy, if the policy says so.
+ */
+val legacyLimits = fn(dependencies:map<str, toml.Toml>):map<str, str> {
+    keys(dependencies) /> reduce({}, fn(acc:map<str, str>, name:str):map<str, str> {
+        val entry = dependencies[name] as map<str, toml.Toml>
+        match entry.legacy_below {
+            nil => acc
+            t:str => if (len(version.parse(t)) > 0) { acc + {[name]: t} } else { bad("dependency \"$name\" legacy_below must be a version") }
+            _ => bad("dependency \"$name\" legacy_below must be a version string")
+        }
+    })
+}
+
 /**
  * Parses and validates policy text.
  */
@@ -83,12 +109,18 @@ export val parse = fn(text:str):Policy {
             _ => bad("dependency \"$name\" needs a target version string")
         }
     })
+    val achievements = optionalSection(doc, "achievements")
+    val legacy = optionalSection(doc, "legacy")
     {
         levels: levelsOf(doc),
         scoringVersion: wholeNumber(scoring.version, "scoring.version", 1),
         rules: rules,
         jvmApprovedLts: wholeNumber(jvm.approved_lts, "jvm.approved_lts", 8),
-        dependencyTargets: targets
+        dependencyTargets: targets,
+        zenHoldDays: match achievements.zen_hold_days { nil => 14; v => wholeNumber(v, "achievements.zen_hold_days", 1) },
+        bigQuestXp: match achievements.big_quest_xp { nil => 50; v => wholeNumber(v, "achievements.big_quest_xp", 1) },
+        legacyJvmBelow: match legacy.jvm_below { nil => nil; v => wholeNumber(v, "legacy.jvm_below", 8) },
+        legacyDependencies: legacyLimits(dependencies)
     }
 }
 
