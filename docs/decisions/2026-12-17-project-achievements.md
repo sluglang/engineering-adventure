@@ -44,9 +44,12 @@ Definitions come in two kinds:
   `achievement_lapse` (`award_id` unique, `lapsed_at`, `evidence`), records when
   that stretch ended. A project may hold at most one un-lapsed award of a given
   state achievement, so evaluating twice changes nothing, and it can earn the
-  achievement again only after a lapse.
-- *Event achievements* (Legacy Slayer) are earned by something that happened and
-  never lapse. Each is earned again only by a fresh occurrence of that event.
+  achievement again only after a lapse. A state achievement is not awarded the
+  moment its condition is first true: the condition must have held *steadily*
+  for a configured period (below).
+- *Event achievements* (Legacy Slayer and the others below) are earned by
+  something that happened and never lapse. Each is earned again only by a fresh
+  occurrence of that event; some are limited to once per season.
 
 **Definitions live in code; the facts they need live in the policy file.** A
 definition is a title, a one-line description, art, and a function from
@@ -60,7 +63,7 @@ cached results.
 in no health or state calculation and are not read by discovery, completion,
 promotions or levels. They are a record, like levels.
 
-**The initial set is two achievements:**
+**The initial set is six achievements:**
 
 1. *Zen Master* (state). Earned when all of the following hold at evaluation
    time: every one of the project's three aspects (dependencies, JVM, static
@@ -72,7 +75,19 @@ promotions or levels. They are a record, like levels.
    in `available` or `partially_satisfied` status. Stale or missing data, or a
    quest becoming `unverifiable`, neither earns nor lapses it, so a collector
    outage cannot make an achievement flap and be earned twice. When it lapses
-   and the project later meets the condition again, it earns Zen Master again.
+   and the project later meets the condition again, and has held it steadily for
+   the period below, it earns Zen Master again.
+
+   *Steady state.* The condition must have held across the whole period
+   `[achievements] zen_hold_days` (default 14, configurable) ending at
+   evaluation time, derived from recorded history rather than from a stored
+   marker: no quest of the project was open (in any of the statuses above) at
+   any moment in the window, using each quest's discovery time and the time it
+   was closed; and every aspect that is not declared not applicable was `known`
+   throughout, meaning its observations never went longer than the aspect's
+   freshness limit apart and reach back to the start of the window. A project
+   too young to have a full window of history cannot earn it. The award's time is
+   the evaluation time, and its evidence records the window.
 2. *Legacy Slayer* (event). Earned when, since its last Legacy Slayer award (or
    ever, if none), the project completed a quest that started from legacy
    technology and, at evaluation time, no legacy technology remains in the
@@ -83,14 +98,29 @@ promotions or levels. They are a record, like levels.
    legacy technology if its recorded `current_value` was below those limits.
    Because "no legacy remains" needs trustworthy data, it can be awarded in a
    later cycle than the completion; the evidence names the completed quest.
+   `jvm_below` is configurable in the policy; 17 is the starting value.
+3. *First Steps* (event). The project's first verified completion. By nature it
+   happens once.
+4. *Giant Slayer* (event). Completing a quest worth at least
+   `[achievements] big_quest_xp` base XP (default 50, so a major dependency
+   upgrade, a critical finding or a JVM migration under the shipped scoring).
+   Once per season.
+5. *Opportunist* (event). Completing a quest that received promotional bonus XP.
+   Once per season.
+6. *Well Rounded* (event). Completing at least one quest in each of the three
+   categories (dependency upgrade, JVM migration, static analysis finding) in the
+   same season. Once per season.
+
+   "Once per season" means no earlier award of that achievement carries the same
+   `season_id`; where no season is open the awards share one unnumbered bucket.
+   None of these gives XP or is ranked, like the rest.
 
 **Deferred, each to its own record or slice:**
 
 - *The Immortal.* Needs a definition of "excellent" that does not amount to a
-  composite score, and a window over which data stayed fresh, which the current
-  history does not record. Proposed approach when revisited: a Zen Master award
-  that has stayed un-lapsed for a configured window, with data kept fresh, which
-  the award and lapse tables now make derivable.
+  composite score. Proposed approach when revisited: a Zen Master award that has
+  stayed un-lapsed for a further, longer window, which the award and lapse
+  tables make derivable.
 - *The Renaissance* and *The Leviathan's Bane.* Need expeditions (Milestone 6).
   The award table and the registry are built so these are added as definitions,
   not as schema changes.
@@ -109,9 +139,10 @@ of achievements, in the spirit of §14.4.
 Achievements are explainable (evidence is stored), idempotent, repeatable, and
 survive ownership changes because they belong to the project; historical guild
 attribution is kept by `guild_id`. A project whose dependencies keep falling behind and being brought up to date
-will earn Zen Master repeatedly. That is intended, since each occurrence is real
-work, but counts are shown as history and never ranked, and a hysteresis rule
-(for example a minimum time between awards) can be added if play shows churn.
+may earn Zen Master repeatedly. That is intended, since each occurrence follows
+real work and a steady period. Counts are shown as history and never ranked. The
+steady-state period is the only brake; a minimum gap between awards was
+considered and is deliberately not included until play shows churn.
 Changing a policy limit changes only future
 awards: nothing is revoked, so an installation that tightens `jvm_below` will not
 retroactively un-slay anything. Achievements depend on data being current, so a
@@ -120,9 +151,15 @@ project with a failing collector earns nothing new, which matches Scenario D.
 Two limits are intended. There is no revocation or manual award in this slice;
 if a Game Master needs to correct a mistaken award, or grant one by hand (brief
 §14.3 allows Game Master recognition), that needs an audited append-only
-mechanism and its own record. And two achievements is a thin initial set; the
-five-name list in the brief is a starting point, and further ones (for example
-for a first completed quest) are new definitions, not new architecture.
+mechanism and its own record. And the set is small; the brief's list is a
+starting point, and further achievements are new definitions, not new
+architecture.
+
+The steady-state check relies on a closed quest's last-update time marking when
+it was closed. Implementation must verify that no later write moves it, and if
+one can, add an explicit closing time in the migration rather than weaken the
+check. In the demo, the simulated clock compresses time, so `zen_hold_days` may
+need a smaller value in the demo configuration for the achievement to appear.
 
 Code, tests and documentation to keep aligned: the migration, a new
 `game/achievement.slug` with the registry, `completion.cycle`, the activity
@@ -132,7 +169,9 @@ feed, the project page, the policy file and its reader, AGENTS.md and the README
 
 A new migration (version 11) adds `achievement_award`, `achievement_lapse` and
 their triggers.
-`assets/policy/default.toml` gains an optional `[legacy]` section; a policy file
-without one means nothing is legacy, so Legacy Slayer is never earned and no
-existing policy file becomes invalid. Existing databases earn achievements the
+`assets/policy/default.toml` gains an optional `[legacy]` section and an optional
+`[achievements]` section (`zen_hold_days`, `big_quest_xp`). A policy file without
+`[legacy]` means nothing is legacy, so Legacy Slayer is never earned, and one
+without `[achievements]` uses the defaults, so no existing policy file becomes
+invalid. Existing databases earn achievements the
 next time their projects are evaluated.
