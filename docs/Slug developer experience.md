@@ -207,6 +207,22 @@ reported against a different file (the one importing this module, as
 at the name clash. A "this name shadows an import" diagnostic, or reporting the
 error in the file that contains it, would have saved a round trip.
 
+### 24. `+` on a record cannot add fields
+`draft + {createdAt: now, cancelledAt: nil}` (to turn an `expedition.Draft`
+into an `Expedition`) fails with "`+` sets fields of {...}, which has no field
+`createdAt`". `+` only overrides existing fields, so widening a record needs a
+hand-written copy of every field, repeated in two places in this project. A
+spread or a widening `+` would remove a lot of boilerplate.
+
+### 25. A destructured import that collides with the module's own export fails at run time
+`val {map, filter, reduce, contains, find} = import("slug.std")` in a module
+that also exports `find` compiled cleanly. Every call that reached the module's
+own `find` then failed at run time with "selected callable signature is no
+longer present in the live binding", with no source location. This is worse than
+item 23, because it passes compilation and tests that do not touch that path.
+A compile-time error for a destructured name that is also defined in the module
+would catch it.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

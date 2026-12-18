@@ -143,6 +143,10 @@ Findings from the Milestone 1 probe:
   error appears in an importing file. Name page functions differently.
 - Doc blocks (`/** */`) are top level only (use `//` inside functions), need a `*`
   at the start of every non-empty line, and the one-line form does not compile.
+- Destructuring a name from an import (`val {find} = import("slug.std")`) in a
+  module that also defines `find` compiles but fails at run time with "selected
+  callable signature is no longer present in the live binding". Call such
+  functions as `std.find`. `+` on a record cannot add fields (copy them out).
 - Notes for the Slug team: `docs/Slug developer experience.md`.
 
 For the conventional layout, start with `slug src/main.slug` and

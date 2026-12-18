@@ -134,7 +134,7 @@ export val seedExpeditions = fn(d:sqlite.Database, startMs:num):nil {
     })
     make(base("operation-spotless", "Operation Spotless", "Resolve critical static analysis findings across the estate.", "bug") + {
         narrative: "Every critical finding fixed is one less thing that wakes someone at night.", boss: "The Swarm",
-        goal: 4, categories: ["static_analysis_finding"], rules: ["finding.critical"]
+        goal: 40, categories: ["static_analysis_finding"], rules: ["finding.critical"]
     })
     nil
 }

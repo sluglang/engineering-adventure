@@ -230,7 +230,7 @@ export val aCompletedExpeditionAwardsItsContributorsBothAchievementsOnce = fn() 
     cycle(d, "p3", 5 * day)
     test.assertEqual(earned(d, "p3"), [])
     // The award is evidence-linked to the expedition.
-    val award = achievement.forProject(d, "p1")[0]
+    val award = (achievement.forProject(d, "p1") /> filter(fn(a:achievement.Award):bool { a.achievement == "leviathans-bane" }))[0]
     test.assertEqual(len(achievement.citedQuests(d, award)), 1)
 }
 
@@ -268,4 +268,22 @@ export val aCancelledOrUncompletedExpeditionAwardsNothing = fn() {
     migrate(d, "p2", 2 * day, 3 * day)
     cycle(d, "p1", 4 * day)
     test.assertEqual(earned(d, "p1") + earned(d, "p2"), [])
+}
+
+@test
+export val workAfterTheGoalStillCountsForGuildsAndTheBane = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val e = launch(d, "projects", 2)
+    migrate(d, "p1", 1 * day, 2 * day)
+    migrate(d, "p2", 2 * day, 3 * day)
+    migrate(d, "p3", 4 * day, 5 * day)
+    val v = expedition.view(d, e, 6 * day)
+    test.assertEqual(v.progress, 2)
+    test.assertEqual(v.completedAt, 3 * day)
+    // The bar is capped at the goal; guild totals and contributors are not.
+    test.assertEqual(v.guilds /> map(fn(x:expedition.GuildShare):num { x.units }), [2, 1])
+    test.assertEqual(len(v.contributors), 3)
+    cycle(d, "p3", 6 * day)
+    test.assertEqual(earned(d, "p3"), ["leviathans-bane", "renaissance"])
 }

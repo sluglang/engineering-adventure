@@ -29,7 +29,7 @@
           {{#hasGuilds}}
           <ol class="standings">{{#guilds}}<li><a href="/guilds/{{href}}">{{name}}</a><span class="num-lg">{{units}}</span></li>{{/guilds}}</ol>
           {{#guilds}}<p class="body-sm muted"><a href="/guilds/{{href}}">{{name}}</a>: {{#projects}}<a href="/projects/{{href}}">{{name}}</a> {{/projects}}</p>{{/guilds}}
-          <p class="body-sm muted">Guilds are ranked by what their projects have contributed ({{unitName}}).</p>
+          <p class="body-sm muted">Guilds are ranked by everything their projects contributed during the expedition ({{unitName}}), including work after the goal was reached, so these totals can exceed the goal.</p>
           {{/hasGuilds}}
           {{^hasGuilds}}<p class="muted">No project has contributed yet.</p>{{/hasGuilds}}
         </section>
