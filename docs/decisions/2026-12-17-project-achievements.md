@@ -25,16 +25,28 @@ deliberately refuses to define as a single number.
 
 ## Decision
 
-**An achievement is an award, recorded once.** A new append-only table
-`achievement_award` holds `project_id`, `achievement` (a stable id such as
-`zen-master`), `guild_id` (the owner when it was earned, as the XP ledger does),
-`season_id`, `awarded_at` and `evidence` (JSON naming the quests, events and
-observations that justified it). `(project_id, achievement)` is unique, so each
-project earns each achievement at most once and re-evaluating is harmless. Rows
-cannot be updated or deleted, enforced by triggers like the ledger. Awards are
-permanent: nothing that later happens (new quests, stale data, an ownership
-transfer, a season closing) removes one. A mistaken award would need its own
-compensating mechanism, which this record does not provide (see Consequences).
+**An achievement is an award, and a project can earn the same one again.** A
+new append-only table `achievement_award` holds `project_id`, `achievement` (a
+stable id such as `zen-master`), `guild_id` (the owner when it was earned, as
+the XP ledger does), `season_id`, `awarded_at` and `evidence` (JSON naming the
+quests, events and observations that justified it). There is no uniqueness on
+`(project, achievement)`; each award is its own occurrence, and idempotence
+comes from the rules below. Rows cannot be updated or deleted, enforced by
+triggers like the ledger. Awards are permanent history: nothing that later
+happens (new quests, stale data, an ownership transfer, a season closing)
+removes one. A mistaken award would need its own compensating mechanism, which
+this record does not provide (see Consequences).
+
+Definitions come in two kinds:
+
+- *State achievements* (Zen Master) describe a condition a project can be in. An
+  award starts a stretch of holding it. A second append-only table,
+  `achievement_lapse` (`award_id` unique, `lapsed_at`, `evidence`), records when
+  that stretch ended. A project may hold at most one un-lapsed award of a given
+  state achievement, so evaluating twice changes nothing, and it can earn the
+  achievement again only after a lapse.
+- *Event achievements* (Legacy Slayer) are earned by something that happened and
+  never lapse. Each is earned again only by a fresh occurrence of that event.
 
 **Definitions live in code; the facts they need live in the policy file.** A
 definition is a title, a one-line description, art, and a function from
@@ -50,18 +62,21 @@ promotions or levels. They are a record, like levels.
 
 **The initial set is two achievements:**
 
-1. *Zen Master.* Earned when all of the following hold at evaluation time:
-   every one of the project's three aspects (dependencies, JVM, static analysis
-   findings) is `known` or declared `not_applicable`; at least one is `known`
-   (declaring everything not applicable cannot earn it); and the project has no
-   quest in `available`, `partially_satisfied` or `unverifiable` status. A stale,
-   unknown or unavailable aspect blocks it, so absence of data is never read as
-   absence of work. It is earned the first time the condition holds and is kept
-   afterwards even if new quests appear. Whether a project is clean *now* is
-   already visible from its quests and state.
-2. *Legacy Slayer.* Earned when a quest the project completed started from
-   legacy technology and, at evaluation time, no legacy technology remains in
-   the latest known observations. "Legacy" is policy data: the policy file gains
+1. *Zen Master* (state). Earned when all of the following hold at evaluation
+   time: every one of the project's three aspects (dependencies, JVM, static
+   analysis findings) is `known` or declared `not_applicable`; at least one is
+   `known` (declaring everything not applicable cannot earn it); and the project
+   has no quest in `available`, `partially_satisfied` or `unverifiable` status.
+   A stale, unknown or unavailable aspect blocks it, so absence of data is never
+   read as absence of work. It lapses only on positive evidence of work: a quest
+   in `available` or `partially_satisfied` status. Stale or missing data, or a
+   quest becoming `unverifiable`, neither earns nor lapses it, so a collector
+   outage cannot make an achievement flap and be earned twice. When it lapses
+   and the project later meets the condition again, it earns Zen Master again.
+2. *Legacy Slayer* (event). Earned when, since its last Legacy Slayer award (or
+   ever, if none), the project completed a quest that started from legacy
+   technology and, at evaluation time, no legacy technology remains in the
+   latest known observations. "Legacy" is policy data: the policy file gains
    an optional `[legacy]` section with `jvm_below` (a Java major version; the
    shipped default is 17, so anything older than the previous LTS counts) and an
    optional `legacy_below` version on a dependency entry. A quest started from
@@ -73,24 +88,31 @@ promotions or levels. They are a record, like levels.
 
 - *The Immortal.* Needs a definition of "excellent" that does not amount to a
   composite score, and a window over which data stayed fresh, which the current
-  history does not record. Proposed approach when revisited: the Zen Master
-  condition held continuously over a configured window, derived from quest
-  intervals and observation gaps.
+  history does not record. Proposed approach when revisited: a Zen Master award
+  that has stayed un-lapsed for a configured window, with data kept fresh, which
+  the award and lapse tables now make derivable.
 - *The Renaissance* and *The Leviathan's Bane.* Need expeditions (Milestone 6).
   The award table and the registry are built so these are added as definitions,
   not as schema changes.
 
 **Where they appear.** The project Character Sheet lists a project's
 achievements with date, guild at the time and a link to the evidence. Each award
-adds an entry to the activity feed. The Trophy Cabinet and Hall of Fame pages
+adds an entry to the activity feed; a lapse does not, and is shown only on the
+Character Sheet as the end of a stretch. The sheet shows how many times a
+project has earned each achievement, each date, and whether a state achievement
+is held now. The Trophy Cabinet and Hall of Fame pages
 (later slices) read the same table. No page ranks projects or guilds by number
 of achievements, in the spirit of §14.4.
 
 ## Consequences
 
-Achievements are explainable (evidence is stored), idempotent, and survive
-ownership changes because they belong to the project; historical guild
-attribution is kept by `guild_id`. Changing a policy limit changes only future
+Achievements are explainable (evidence is stored), idempotent, repeatable, and
+survive ownership changes because they belong to the project; historical guild
+attribution is kept by `guild_id`. A project whose dependencies keep falling behind and being brought up to date
+will earn Zen Master repeatedly. That is intended, since each occurrence is real
+work, but counts are shown as history and never ranked, and a hysteresis rule
+(for example a minimum time between awards) can be added if play shows churn.
+Changing a policy limit changes only future
 awards: nothing is revoked, so an installation that tightens `jvm_below` will not
 retroactively un-slay anything. Achievements depend on data being current, so a
 project with a failing collector earns nothing new, which matches Scenario D.
@@ -108,7 +130,8 @@ feed, the project page, the policy file and its reader, AGENTS.md and the README
 
 ## Migration
 
-A new migration (version 11) adds `achievement_award` and its triggers.
+A new migration (version 11) adds `achievement_award`, `achievement_lapse` and
+their triggers.
 `assets/policy/default.toml` gains an optional `[legacy]` section; a policy file
 without one means nothing is legacy, so Legacy Slayer is never earned and no
 existing policy file becomes invalid. Existing databases earn achievements the
