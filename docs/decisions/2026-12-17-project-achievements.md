@@ -95,7 +95,12 @@ promotions or levels. They are a record, like levels.
    an optional `[legacy]` section with `jvm_below` (a Java major version; the
    shipped default is 17, so anything older than the previous LTS counts) and an
    optional `legacy_below` version on a dependency entry. A quest started from
-   legacy technology if its recorded `current_value` was below those limits.
+   legacy technology if the latest observation at or before its discovery was
+   below those limits. (The quest's own `current_value` is rewritten as the
+   project moves, so it cannot say where the work began.) Only completions that
+   paid XP count towards this and every other event achievement, so regressing
+   and repeating an improvement, which the net-improvement record pays nothing
+   for, cannot earn one again.
    Because "no legacy remains" needs trustworthy data, it can be awarded in a
    later cycle than the completion; the evidence names the completed quest.
    `jvm_below` is configurable in the policy; 17 is the starting value.

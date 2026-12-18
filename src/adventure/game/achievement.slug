@@ -97,6 +97,24 @@ export val tallies = fn(awards:list<Award>):list<Tally> {
         /> filter(fn(t:Tally):bool { t.times > 0 })
 }
 
+/**
+ * The quests an event award was earned by, for linking to their pages.
+ */
+export type Cited = {questId: str, category: str, subject: str}
+
+type CitedRow = {quest_id: str, category: str, subject: str}
+
+export val citedQuests = fn(db:sqlite.Database, a:Award):list<Cited> {
+    val body = json.parse(a.evidence) as map<str, json.Json>
+    match body["events"] {
+        nil => []
+        events => (events as list<str>) /> reduce([], fn(acc:list<Cited>, id:str):list<Cited> {
+            val rows = sqlite.query(db, "SELECT o.id AS quest_id, o.category, o.subject FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id WHERE e.id = ?", id) as list<CitedRow>
+            acc + (rows /> map(fn(r:CitedRow):Cited { {questId: r.quest_id, category: r.category, subject: r.subject} }))
+        })
+    }
+}
+
 // Recording
 
 val day:num = 24 * 3600000
@@ -111,14 +129,19 @@ val record = fn(db:sqlite.Database, projectId:str, achievement:str, guildId:str,
 
 // Completed work, from the recorded events
 
-type Done = {id: str, at: num, category: str, current: str, subject: str, baseXp: num, promoXp: num, seasonId: str|nil}
+type Done = {id: str, at: num, category: str, discoveredAt: num, subject: str, baseXp: num, promoXp: num, seasonId: str|nil}
 
-type DoneRow = {id: str, occurred_at: num, category: str, current_value: str, subject: str, base_xp: num, promo_xp: num, season_id: str|nil}
+type DoneRow = {id: str, occurred_at: num, category: str, discovered_at: num, subject: str, base_xp: num, promo_xp: num, season_id: str|nil}
 
+/**
+ * Completions that paid XP, oldest first. A zero-value completion (the same
+ * improvement made again after a regression, see the net-improvement record)
+ * is not an accomplishment and never counts towards an achievement.
+ */
 val completions = fn(db:sqlite.Database, projectId:str):list<Done> {
-    val rows = sqlite.query(db, "SELECT e.id, e.occurred_at, o.category, o.current_value, o.subject, o.base_xp, COALESCE(l.promo_xp, 0) AS promo_xp, s.id AS season_id FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id LEFT JOIN xp_ledger l ON l.event_id = e.id LEFT JOIN season s ON s.starts_at <= e.occurred_at AND e.occurred_at < s.ends_at WHERE e.project_id = ? ORDER BY e.occurred_at, e.id", projectId) as list<DoneRow>
+    val rows = sqlite.query(db, "SELECT e.id, e.occurred_at, o.category, o.discovered_at, o.subject, o.base_xp, COALESCE(l.promo_xp, 0) AS promo_xp, s.id AS season_id FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id LEFT JOIN xp_ledger l ON l.event_id = e.id LEFT JOIN season s ON s.starts_at <= e.occurred_at AND e.occurred_at < s.ends_at WHERE e.project_id = ? AND o.base_xp > 0 ORDER BY e.occurred_at, e.id", projectId) as list<DoneRow>
     rows /> map(fn(r:DoneRow):Done {
-        {id: r.id, at: r.occurred_at, category: r.category, current: r.current_value, subject: r.subject, baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id}
+        {id: r.id, at: r.occurred_at, category: r.category, discoveredAt: r.discovered_at, subject: r.subject, baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id}
     })
 }
 
@@ -136,12 +159,14 @@ val earnedIn = fn(awards:list<Award>, achievement:str, seasonId:str|nil):bool {
  * First Steps, Giant Slayer, Opportunist and Well Rounded: each is stamped
  * with the time of the completion that earned it and the season it happened in.
  */
-val fromCompletions = fn(db:sqlite.Database, projectId:str, guildId:str, awards:list<Award>, policy:policyModule.Policy):num {
+val fromCompletions = fn(db:sqlite.Database, projectId:str, fallbackGuild:str, awards:list<Award>, policy:policyModule.Policy):num {
     val done = completions(db, projectId)
+    // Each award names the guild that owned the project when the work was done.
+    val guildAt = fn(at:num):str { portfolio.ownerAt(db, projectId, at) ?? fallbackGuild }
     var made = 0
     if (len(done) > 0 && find(awards, fn(a:Award):bool { a.achievement == "first-steps" }) == nil) {
         val first = done[0]
-        record(db, projectId, "first-steps", guildId, first.seasonId, first.at, eventsEvidence([first.id]))
+        record(db, projectId, "first-steps", guildAt(first.at), first.seasonId, first.at, eventsEvidence([first.id]))
         made = made + 1
     }
     seasonsOf(done) /> map(fn(sid:str|nil):nil {
@@ -151,7 +176,7 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, guildId:str, awards:
             match firstWhere(fn(d:Done):bool { d.baseXp >= policy.bigQuestXp }) {
                 nil => nil
                 d => {
-                    record(db, projectId, "giant-slayer", guildId, sid, d.at, eventsEvidence([d.id]))
+                    record(db, projectId, "giant-slayer", guildAt(d.at), sid, d.at, eventsEvidence([d.id]))
                     made = made + 1
                     nil
                 }
@@ -161,7 +186,7 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, guildId:str, awards:
             match firstWhere(fn(d:Done):bool { d.promoXp > 0 }) {
                 nil => nil
                 d => {
-                    record(db, projectId, "opportunist", guildId, sid, d.at, eventsEvidence([d.id]))
+                    record(db, projectId, "opportunist", guildAt(d.at), sid, d.at, eventsEvidence([d.id]))
                     made = made + 1
                     nil
                 }
@@ -173,7 +198,7 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, guildId:str, awards:
             if (len(firsts /> filter(fn(f:Done|nil):bool { f != nil })) == 3) {
                 val picked = firsts /> map(fn(f:Done|nil):Done { f as Done })
                 val last = picked /> reduce(picked[0], fn(best:Done, d:Done):Done { if (d.at > best.at) { d } else { best } })
-                record(db, projectId, "well-rounded", guildId, sid, last.at, eventsEvidence(picked /> map(fn(d:Done):str { d.id })))
+                record(db, projectId, "well-rounded", guildAt(last.at), sid, last.at, eventsEvidence(picked /> map(fn(d:Done):str { d.id })))
                 made = made + 1
             }
         }
@@ -184,18 +209,31 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, guildId:str, awards:
 
 // Legacy Slayer
 
-val startedLegacy = fn(d:Done, policy:policyModule.Policy):bool {
+/**
+ * What the project's technology was when the quest was discovered: the latest
+ * observation at or before that moment. (The quest's own `current_value` is
+ * rewritten as the project moves, so it cannot say where the work began.)
+ */
+val startedLegacy = fn(db:sqlite.Database, projectId:str, origin:str, d:Done, policy:policyModule.Policy):bool {
+    val kind = if (d.category == "jvm_migration") { "jvm_version" } else { "dependency_inventory" }
+    if (d.category == "static_analysis_finding") { return false }
+    val before = find(observation.history(db, projectId, kind, origin), fn(o:observation.Observation):bool { o.observedAt <= d.discoveredAt })
+    if (before == nil) { return false }
+    val o = before as observation.Observation
     if (d.category == "jvm_migration") {
         match policy.legacyJvmBelow {
             nil => false
-            below => (string.toInt(d.current) ?? 0) < below
+            below => evidence.lowestJvmIn(o) < below
         }
-    } else if (d.category == "dependency_upgrade") {
+    } else {
         match policy.legacyDependencies[d.subject] {
             nil => false
-            limit => version.isBelow(d.current, limit)
+            limit => match find(evidence.dependenciesIn(o), fn(x:evidence.Dep):bool { x.name == d.subject }) {
+                nil => false
+                x => version.isBelow(x.version, limit)
+            }
         }
-    } else { false }
+    }
 }
 
 val consumed = fn(awards:list<Award>):list<str> {
@@ -230,9 +268,9 @@ val noLegacyRemains = fn(c:evidence.Context, policy:policyModule.Policy):bool {
     clearOf(c.jvm, jvmLegacy) && clearOf(c.deps, depLegacy)
 }
 
-val fromLegacy = fn(db:sqlite.Database, projectId:str, guildId:str, awards:list<Award>, c:evidence.Context, now:num, policy:policyModule.Policy):num {
+val fromLegacy = fn(db:sqlite.Database, projectId:str, origin:str, guildId:str, awards:list<Award>, c:evidence.Context, now:num, policy:policyModule.Policy):num {
     val used = consumed(awards)
-    val fresh = completions(db, projectId) /> filter(fn(d:Done):bool { startedLegacy(d, policy) && !contains(used, d.id) })
+    val fresh = completions(db, projectId) /> filter(fn(d:Done):bool { startedLegacy(db, projectId, origin, d, policy) && !contains(used, d.id) })
     if (len(fresh) == 0 || !noLegacyRemains(c, policy)) { return 0 }
     val seasonId = match season.at(db, now) { nil => nil; s => s.id }
     record(db, projectId, "legacy-slayer", guildId, seasonId, now, eventsEvidence(fresh /> map(fn(d:Done):str { d.id })))
@@ -315,7 +353,7 @@ export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num,
         val awards = forProject(d, projectId)
         val context = evidence.contextFor(d, projectId, origin, now, policy, freshness)
         fromCompletions(d, projectId, guildId, awards, policy)
-            + fromLegacy(d, projectId, guildId, awards, context, now, policy)
+            + fromLegacy(d, projectId, origin, guildId, awards, context, now, policy)
             + fromZen(d, projectId, guildId, awards, origin, now, policy, freshness)
     })
 }

@@ -303,6 +303,7 @@ export val achievementsAppearOnTheCharacterSheetAndInTheFeed = fn() {
     test.assertTrue(has(sheet, "Achievements"))
     test.assertTrue(has(sheet, "First Steps"))
     test.assertTrue(has(sheet, "earned once"))
+    test.assertTrue(has(sheet, "evidence: <a href=\"/quests/"))
     test.assertTrue(has(text(get(h, "/activity")), "earned the First Steps achievement"))
     test.assertTrue(has(text(get(h, "/")), "earned the First Steps achievement"))
 }

@@ -336,7 +336,12 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
             awards: t.awards /> map(fn(a:achievement.Award):any {
                 val guildName:str = match portfolio.findGuild(ctx.db, a.guildId) { nil => a.guildId; g => g.name }
                 val ended:str = match a.lapsedAt { nil => ""; at => ", ended ${format.date(at)}" }
-                {line: "${format.date(a.awardedAt)} for $guildName$ended"}
+                val cited = achievement.citedQuests(ctx.db, a)
+                {
+                    line: "${format.date(a.awardedAt)} for $guildName$ended",
+                    hasLinks: len(cited) > 0,
+                    links: cited /> map(fn(c:achievement.Cited):any { {href: format.segment(c.questId), label: "${format.categoryLabel(c.category)}: ${c.subject}"} })
+                }
             })
         }
     })
