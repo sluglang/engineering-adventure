@@ -55,6 +55,8 @@ failures before changing the environment.
     tick), `ensureSeason`; the simulated clock is stored in `app_meta`.
   - `src/adventure/simulator/world.slug`: the simulated organization (seeded,
     deterministic, writes through the normal ingestion calls, demo mode only).
+    Two scripted projects (`steady`: ledger-core, `settling`: build-tools) follow
+    a tick-number script so the demo can show Zen Master and Legacy Slayer.
   - `src/adventure/game/promotion.slug`: promotions (data), eligibility, single
     best offer, half-up bonus; `completion.slug` records promo XP on the ledger.
   - `src/adventure/game/achievement.slug`: project achievements (append-only

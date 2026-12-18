@@ -1,6 +1,6 @@
 val test = import("slug.test")
 val sqlite = import("slug.db.sqlite")
-val {map, range} = import("slug.std")
+val {map, range, filter} = import("slug.std")
 val db = import("adventure.persistence.db")
 val clock = import("adventure.simulator.clock")
 val seasons = import("adventure.game.season")
@@ -112,4 +112,22 @@ export val advancingADatabaseWithoutAClockExplainsWhatToDo = fn() {
     val d = demoDb()
     defer { sqlite.close(d) }
     test.assertThrows(fn() { clock.advance(d, 1, 6 * hour, policy) }, "simulator")
+}
+
+type AwardRow = {project_id: str, achievement: str, awarded_at: num}
+
+// The two scripted projects show calm: one is clean from the start, one fixes
+// everything early. With one-day ticks and the shipped 14-day steady period,
+// both earn Zen Master, and the settling one earns Legacy Slayer on the way.
+@test
+export val scriptedProjectsEarnZenMasterAndLegacySlayer = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    clock.bootstrap(d, 42, 26, start, day, policy)
+    val rows = sqlite.query(d, "SELECT project_id, achievement, awarded_at FROM achievement_award WHERE achievement IN ('zen-master', 'legacy-slayer') ORDER BY awarded_at") as list<AwardRow>
+    test.assertEqual(len(rows /> filter(fn(r:AwardRow):bool { r.project_id == "ledger-core" && r.achievement == "zen-master" })), 1)
+    test.assertEqual(len(rows /> filter(fn(r:AwardRow):bool { r.project_id == "build-tools" && r.achievement == "zen-master" })), 1)
+    test.assertEqual(len(rows /> filter(fn(r:AwardRow):bool { r.project_id == "build-tools" && r.achievement == "legacy-slayer" })), 1)
+    // Nothing else becomes calm by accident.
+    test.assertEqual(len(rows /> filter(fn(r:AwardRow):bool { r.achievement == "zen-master" })), 2)
 }

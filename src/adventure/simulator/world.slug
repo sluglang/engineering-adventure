@@ -54,6 +54,24 @@ export val roster:list<RosterProject> = [
     {id: "observability-kit", name: "Observability Kit", guild: "platform", stack: "library"}
 ]
 
+/**
+ * Two projects that behave differently from the rest, so the demo can show
+ * calm as well as churn. Both follow a script that depends only on the tick
+ * number (never on the previous observation), so a failed collection cannot
+ * leave them stuck:
+ *
+ *   steady    starts clean (every dependency at its approved target, Java 21,
+ *             no findings) and stays clean, so it can earn Zen Master.
+ *   settling  starts on Java 11 with two outdated dependencies and two open
+ *             findings, fixes everything by tick 8 and then stays clean, so it
+ *             earns Legacy Slayer early and Zen Master two simulated weeks later.
+ *
+ * Their dependency versions are the catalogue's third entry, which equals the
+ * target in the shipped policy.
+ */
+export val steady:list<str> = ["ledger-core"]
+export val settling:list<str> = ["build-tools"]
+
 export val simulatedKinds:list<str> = ["jvm_version", "dependency_inventory", "static_analysis_finding"]
 
 type Dep = {name: str, version: str, direct: bool}
@@ -82,8 +100,38 @@ val tickRng = fn(seed:num, tickNo:num):random.Generator {
     random.generator(seed * 1000003 + tickNo * 7919 + 17)
 }
 
-val startingPayload = fn(rng:random.Generator, project:RosterProject, kind:str):Payload {
+val scripted = fn(project:RosterProject):bool { contains(steady, project.id) || contains(settling, project.id) }
+
+val approvedCount = 6
+
+/**
+ * The payload of a scripted project at tick `tickNo`.
+ */
+val scriptedPayload = fn(project:RosterProject, tickNo:num, kind:str):Payload {
+    val calm = contains(steady, project.id)
     if (kind == "jvm_version") {
+        val level = if (calm || tickNo >= 6) { "21" } else if (tickNo >= 3) { "17" } else { "11" }
+        {build: level, target: level, runtime: level}
+    } else if (kind == "dependency_inventory") {
+        val deps:list<json.Json> = range(approvedCount) /> map(fn(i):json.Json {
+            val c = catalogue[i]
+            val behind = !calm && i < 2 && tickNo < 2 + 2 * i
+            {name: c.name, version: if (behind) { c.versions[1] } else { c.versions[2] }, direct: i != 5}
+        })
+        {dependencies: deps}
+    } else {
+        val ids = ["${project.id}-0-0", "${project.id}-0-1"]
+        val left = if (calm || tickNo >= 8) { 0 } else if (tickNo >= 5) { 1 } else { 2 }
+        val found:list<json.Json> = range(left) /> map(fn(i):json.Json {
+            {id: ids[1 - i], severity: if (i == 0) { "minor" } else { "major" }, rule: rules[i], status: "open"}
+        })
+        {analysisFingerprint: fingerprint(0), findings: found}
+    }
+}
+
+val startingPayload = fn(rng:random.Generator, project:RosterProject, kind:str):Payload {
+    if (scripted(project)) { scriptedPayload(project, 0, kind) }
+    else if (kind == "jvm_version") {
         val level = jvmLevels[rng.below(len(jvmLevels) - 1)]
         {build: level, target: level, runtime: level}
     } else if (kind == "dependency_inventory") {
@@ -131,7 +179,8 @@ val nextJvm = fn(level:str):str {
 }
 
 val evolve = fn(rng:random.Generator, project:RosterProject, tickNo:num, kind:str, previous:Payload):Payload {
-    if (kind == "jvm_version") {
+    if (scripted(project)) { scriptedPayload(project, tickNo, kind) }
+    else if (kind == "jvm_version") {
         if (rng.below(1000) < 12) {
             val level = nextJvm(previous.build as str)
             {build: level, target: level, runtime: level}
