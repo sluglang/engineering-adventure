@@ -57,6 +57,14 @@ failures before changing the environment.
     deterministic, writes through the normal ingestion calls, demo mode only).
     Two scripted projects (`steady`: ledger-core, `settling`: build-tools) follow
     a tick-number script so the demo can show Zen Master and Legacy Slayer.
+  - `src/adventure/game/scope.slug`: shared filter (categories, rules, subjects
+    with `*` prefix, projects, guilds) used by promotions and expeditions.
+  - `src/adventure/game/expedition.slug`: expeditions (record
+    `2026-12-17-expeditions.md`). Progress is derived from paid completions inside the
+    window (units: quests or projects); milestones, boss health and guild ranking
+    are derived too. Guilds are ranked, individuals never. The Leviathan's Bane and
+    The Renaissance are awarded by `achievement.evaluate` (achievement imports
+    expedition, never the reverse). Slice 2 (XP rewards) is not built.
   - `src/adventure/game/promotion.slug`: promotions (data), eligibility, single
     best offer, half-up bonus; `completion.slug` records promo XP on the ledger.
   - `src/adventure/domain/people.slug`: people (public directory, nothing

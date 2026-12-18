@@ -29,10 +29,6 @@ val html = fn(status:num, body:str):http.Answer {
     {status: status, headers: securityHeaders + {"content-type": "text/html; charset=utf-8"}, body: body}
 }
 
-val comingSoon:list<{key: str, path: str, title: str, message: str}> = [
-    {key: "expeditions", path: "/expeditions", title: "Expeditions", message: "No expeditions have been launched."}
-]
-
 val staticFile = fn(request:http.Request):http.Response {
     val name = request.params.rest
     val file = if (name == nil) { nil } else { assets.static[name as str] }
@@ -76,11 +72,6 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:acce
         val now = if (demo) { match clock.current(db) { nil => time.nowMs(); c => c.now } } else { time.nowMs() }
         {db: db, origin: if (demo) { "simulated" } else { "real" }, now: now, dataMode: dataMode, policy: policy, freshness: freshness}
     }
-    val comingSoonRoutes = comingSoon /> map(fn(p:{key: str, path: str, title: str, message: str}):http.Route {
-        ["GET", p.path, fn(request:http.Request):http.Response {
-            html(200, view.messagePage(p.key, "Coming soon", p.title, p.message, dataMode))
-        }]
-    })
     // With no Game Master key the Office does not exist: its paths answer 404.
     val officeRoutes:list<http.Route> = match office {
         nil => {
@@ -107,13 +98,15 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:acce
             {status: 303, headers: securityHeaders + {"location": "/trading-post/guilds/${format.segment(chosen)}"}, body: ""}
         }],
         ["GET", "/trading-post/guilds/*id", fn(request:http.Request):http.Response { found(pages.guildFlyer(context(), (request.params.id ?? "")), dataMode) }],
+        ["GET", "/expeditions", fn(request:http.Request):http.Response { html(200, pages.expeditions(context())) }],
+        ["GET", "/expeditions/*id", fn(request:http.Request):http.Response { found(pages.expeditionPage(context(), (request.params.id ?? "")), dataMode) }],
         ["GET", "/people", fn(request:http.Request):http.Response { html(200, pages.peopleDirectory(context(), request.query)) }],
         ["GET", "/people/*id", fn(request:http.Request):http.Response { found(pages.person(context(), (request.params.id ?? "")), dataMode) }],
         // There is no sign-in yet, so there is no "me": send visitors to the directory.
         ["GET", "/me", fn(request:http.Request):http.Response { {status: 303, headers: securityHeaders + {"location": "/people"}, body: ""} }],
         ["GET", "/hall-of-fame", fn(request:http.Request):http.Response { html(200, pages.hallOfFame(context())) }],
         ["GET", "/static/*rest", staticFile]
-    ] + comingSoonRoutes + [
+    ] + [
         ["GET", "/*rest", notFound(dataMode)]
     ])
 }

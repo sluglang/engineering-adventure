@@ -41,6 +41,8 @@ val parsed:map<str, mustache.Template> = {
     "hall-of-fame": mustache.parse(assets.templates["hall-of-fame"] ?? ""),
     "people": mustache.parse(assets.templates["people"] ?? ""),
     "person": mustache.parse(assets.templates["person"] ?? ""),
+    "expeditions": mustache.parse(assets.templates["expeditions"] ?? ""),
+    "expedition": mustache.parse(assets.templates["expedition"] ?? ""),
     "guild-flyer": mustache.parse(assets.templates["guild-flyer"] ?? ""),
     "admin-header": mustache.parse(assets.templates["admin-header"] ?? ""),
     "admin-login": mustache.parse(assets.templates["admin-login"] ?? ""),
@@ -50,6 +52,7 @@ val parsed:map<str, mustache.Template> = {
     "admin-applicability": mustache.parse(assets.templates["admin-applicability"] ?? ""),
     "admin-ledger": mustache.parse(assets.templates["admin-ledger"] ?? ""),
     "admin-quests": mustache.parse(assets.templates["admin-quests"] ?? ""),
+    "admin-expeditions": mustache.parse(assets.templates["admin-expeditions"] ?? ""),
     "admin-people": mustache.parse(assets.templates["admin-people"] ?? ""),
     "admin-audit": mustache.parse(assets.templates["admin-audit"] ?? "")
 }

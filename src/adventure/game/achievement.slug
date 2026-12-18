@@ -12,6 +12,7 @@ val version = import("adventure.policy.version")
 val evidence = import("adventure.opportunity.evidence")
 val engine = import("adventure.opportunity.engine")
 val season = import("adventure.game.season")
+val expedition = import("adventure.game.expedition")
 
 /**
  * Project achievements. See docs/decisions/2026-12-17-project-achievements.md.
@@ -37,7 +38,11 @@ export val definitions:list<Definition> = [
     {id: "opportunist", title: "Opportunist", kind: "event", art: "coin",
         description: "Completed a quest while a promotion was running. Earned once per season."},
     {id: "well-rounded", title: "Well Rounded", kind: "event", art: "broom",
-        description: "Improved dependencies, the JVM and static analysis in one season."}
+        description: "Improved dependencies, the JVM and static analysis in one season."},
+    {id: "leviathans-bane", title: "The Leviathan's Bane", kind: "event", art: "ship",
+        description: "Contributed to an expedition that was completed. Earned once per expedition."},
+    {id: "renaissance", title: "The Renaissance", kind: "event", art: "scroll",
+        description: "Finished its own part of a completed expedition. Earned once per expedition."}
 ]
 
 export val definitionOf = fn(id:str):Definition|nil { find(definitions, fn(d:Definition):bool { d.id == id }) }
@@ -303,6 +308,48 @@ val fromLegacy = fn(db:sqlite.Database, projectId:str, origin:str, guildId:str, 
     1
 }
 
+// Expeditions
+
+val expeditionEvidence = fn(expeditionId:str, ids:list<str>):str { json.stringify({expedition: expeditionId, events: ids}) }
+
+val earnedFor = fn(awards:list<Award>, achievement:str, expeditionId:str):bool {
+    find(awards, fn(a:Award):bool {
+        a.achievement == achievement && ((json.parse(a.evidence) as map<str, json.Json>)["expedition"] == expeditionId)
+    }) != nil
+}
+
+/**
+ * The Leviathan's Bane and The Renaissance, for the expeditions that have been
+ * completed. The Bane goes to every contributing project, stamped with the guild
+ * that owned it when the expedition was completed. The Renaissance goes to a
+ * contributor that has also finished its own part (no open quest in scope), and
+ * is judged on each cycle until the expedition ends.
+ */
+val fromExpeditions = fn(db:sqlite.Database, projectId:str, ownerNow:str, awards:list<Award>, now:num):num {
+    var made = 0
+    expedition.all(db) /> filter(fn(e:expedition.Expedition):bool { e.cancelledAt == nil }) /> map(fn(e:expedition.Expedition):nil {
+        val v = expedition.view(db, e, now)
+        if (v.state == "completed" && contains(v.contributors, projectId)) {
+            val mine = expedition.contributions(db, e) /> filter(fn(c:expedition.Contribution):bool { c.projectId == projectId })
+            val ids = mine /> map(fn(c:expedition.Contribution):str { c.eventId })
+            val completedAt = v.completedAt ?? now
+            if (!earnedFor(awards, "leviathans-bane", e.id)) {
+                val guildThen = portfolio.ownerAt(db, projectId, completedAt) ?? ownerNow
+                val seasonId = match season.at(db, completedAt) { nil => nil; s => s.id }
+                record(db, projectId, "leviathans-bane", guildThen, seasonId, now, expeditionEvidence(e.id, ids))
+                made = made + 1
+            }
+            if (!earnedFor(awards, "renaissance", e.id) && now < expedition.closesAt(e) && len(expedition.openInScope(db, e, projectId, ownerNow)) == 0) {
+                val seasonId = match season.at(db, now) { nil => nil; s => s.id }
+                record(db, projectId, "renaissance", ownerNow, seasonId, now, expeditionEvidence(e.id, ids))
+                made = made + 1
+            }
+        }
+        nil
+    })
+    made
+}
+
 // Zen Master
 
 val aspects:list<str> = ["dependency_inventory", "jvm_version", "static_analysis_finding"]
@@ -381,5 +428,6 @@ export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num,
         fromCompletions(d, projectId, guildId, awards, policy)
             + fromLegacy(d, projectId, origin, guildId, awards, context, now, policy)
             + fromZen(d, projectId, guildId, awards, origin, now, policy, freshness)
+            + fromExpeditions(d, projectId, guildId, awards, now)
     })
 }

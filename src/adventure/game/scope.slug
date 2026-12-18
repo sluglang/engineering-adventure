@@ -1,0 +1,34 @@
+val {filter, contains} = import("slug.std")
+
+/**
+ * Which quests an incentive or campaign applies to: the filter vocabulary shared
+ * by promotions and expeditions. Each empty list means "any". Subjects may end in
+ * `*` to match a prefix. This looks only at the quest and who owns the project,
+ * never at time.
+ */
+export type Scope = {categories: list<str>, rules: list<str>, subjects: list<str>, projects: list<str>, guilds: list<str>}
+
+/**
+ * What is being judged: the quest, where it is, and who owns the project.
+ */
+export type Target = {
+    category: str, rule: str, subject: str, projectId: str, guildId: str|nil, baseXp: num
+}
+
+val matchesSubject = fn(patterns:list<str>, subject:str):bool {
+    len(patterns /> filter(fn(pattern:str):bool {
+        if (len(pattern) > 0 && pattern[len(pattern) - 1:len(pattern)] == "*") {
+            val prefix = pattern[0:len(pattern) - 1]
+            len(subject) >= len(prefix) && subject[0:len(prefix)] == prefix
+        } else { pattern == subject }
+    })) > 0
+}
+
+val anyOr = fn(allowed:list<str>, value:str):bool { len(allowed) == 0 || contains(allowed, value) }
+
+export val accepts = fn(s:Scope, t:Target):bool {
+    anyOr(s.categories, t.category) && anyOr(s.rules, t.rule)
+        && (len(s.subjects) == 0 || matchesSubject(s.subjects, t.subject))
+        && anyOr(s.projects, t.projectId)
+        && (len(s.guilds) == 0 || (t.guildId != nil && contains(s.guilds, t.guildId ?? "")))
+}

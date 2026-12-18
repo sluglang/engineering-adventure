@@ -1,0 +1,40 @@
+      <nav class="crumbs body-sm" aria-label="Breadcrumb"><a href="/expeditions">Expeditions</a> / {{name}}</nav>
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Expedition</span>
+        <h1 id="page-title" class="headline-lg">{{name}}</h1>
+        <p><span class="pill {{pill}}">{{state}}</span> <span class="muted">{{window}}</span></p>
+        <h2 class="headline-sm">The objective</h2>
+        <p>{{objective}}</p>
+        <p class="body-sm muted">{{scopeLine}}</p>
+        {{#narrative}}<p><em>{{narrative}}</em></p>{{/narrative}}
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="progress-title">
+          <h2 id="progress-title" class="headline-sm">Progress</h2>
+          <progress class="level-bar" max="{{goal}}" value="{{progress}}">{{progress}} of {{goal}}</progress>
+          <p class="num-lg">{{progressLine}}</p>
+          {{#completedOn}}<p class="muted">Goal reached on {{completedOn}}.</p>{{/completedOn}}
+          {{#hasBoss}}
+          <h3 class="headline-sm">{{boss}}</h3>
+          <progress class="level-bar boss" max="{{goal}}" value="{{health}}">{{health}} of {{goal}} left</progress>
+          <p class="body-sm muted">{{bossLine}}</p>
+          {{/hasBoss}}
+          {{#hasMilestones}}
+          <h3 class="headline-sm">Milestones</h3>
+          <ul class="plain">{{#milestones}}<li><span>{{name}} <span class="body-sm muted">({{percent}}%, {{units}})</span></span><span class="body-sm {{#reached}}accent{{/reached}}{{^reached}}muted{{/reached}}">{{status}}</span></li>{{/milestones}}</ul>
+          {{/hasMilestones}}
+        </section>
+        <section class="card" aria-labelledby="guilds-title">
+          <h2 id="guilds-title" class="headline-sm">Guilds in the field</h2>
+          {{#hasGuilds}}
+          <ol class="standings">{{#guilds}}<li><a href="/guilds/{{href}}">{{name}}</a><span class="num-lg">{{units}}</span></li>{{/guilds}}</ol>
+          {{#guilds}}<p class="body-sm muted"><a href="/guilds/{{href}}">{{name}}</a>: {{#projects}}<a href="/projects/{{href}}">{{name}}</a> {{/projects}}</p>{{/guilds}}
+          <p class="body-sm muted">Guilds are ranked by what their projects have contributed ({{unitName}}).</p>
+          {{/hasGuilds}}
+          {{^hasGuilds}}<p class="muted">No project has contributed yet.</p>{{/hasGuilds}}
+        </section>
+      </div>
+      <section class="card" aria-labelledby="rewards-title">
+        <h2 id="rewards-title" class="headline-sm">Rewards</h2>
+        <p>Every contributing project earns <strong>The Leviathan's Bane</strong> when the expedition is completed. A contributor that also finishes its own part earns <strong>The Renaissance</strong>. Projects earn them, and they are kept.</p>
+      </section>

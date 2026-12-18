@@ -16,6 +16,7 @@ val ledger = import("adventure.game.ledger")
 val activity = import("adventure.game.activity")
 val achievement = import("adventure.game.achievement")
 val people = import("adventure.domain.people")
+val expedition = import("adventure.game.expedition")
 val level = import("adventure.game.level")
 val promotion = import("adventure.game.promotion")
 
@@ -42,6 +43,78 @@ val pillFor = fn(status:str):str {
 val take = fn<T>(items:list<T>, n:num):list<T> { if (len(items) <= n) { items } else { items[0:n] } }
 
 val openStatuses:list<str> = ["available", "partially_satisfied"]
+
+// Expeditions
+
+val unitWord = fn(e:expedition.Expedition, n:num):str {
+    val word = if (e.unit == "projects") { "project" } else { "quest" }
+    if (n == 1) { word } else { word + "s" }
+}
+
+export val stateLabel = fn(state:str):str {
+    if (state == "running") { "Running" } else if (state == "upcoming") { "Upcoming" } else if (state == "completed") { "Completed" }
+    else if (state == "cancelled") { "Cancelled" } else { "Ended" }
+}
+
+val statePill = fn(state:str):str { if (state == "running" || state == "completed") { "good" } else { "neutral" } }
+
+val progressLineOf = fn(v:expedition.View):str { "${v.progress} of ${v.expedition.goal} ${unitWord(v.expedition, v.expedition.goal)}" }
+
+val windowOf = fn(e:expedition.Expedition):str { "${format.day(e.startsAt)} to ${format.day(e.endsAt)}" }
+
+val scopeLine = fn(e:expedition.Expedition):str {
+    val parts:list<str> = (if (len(e.categories) > 0) { ["Quest types: " + string.join(e.categories /> map(fn(c:str):str { format.categoryLabel(c) }), ", ")] } else { [] })
+        + (if (len(e.rules) > 0) { ["Scoring rules: " + string.join(e.rules, ", ")] } else { [] })
+        + (if (len(e.subjects) > 0) { ["Technologies: " + string.join(e.subjects, ", ")] } else { [] })
+        + (if (len(e.projects) > 0) { ["Projects: " + string.join(e.projects, ", ")] } else { [] })
+        + (if (len(e.guilds) > 0) { ["Guilds: " + string.join(e.guilds, ", ")] } else { [] })
+    val what = if (len(parts) == 0) { "Any verified improvement counts." } else { string.join(parts, "; ") + "." }
+    "$what Only improvements that earned XP during the expedition count."
+}
+
+export val expeditions = fn(ctx:Ctx):str {
+    val views = expedition.all(ctx.db) /> map(fn(e:expedition.Expedition):expedition.View { expedition.view(ctx.db, e, ctx.now) })
+    val card = fn(v:expedition.View):any {
+        {
+            href: format.segment(v.expedition.id), name: v.expedition.name, objective: v.expedition.objective,
+            art: v.expedition.art ?? "ship", goal: v.expedition.goal, progress: v.progress, progressLine: progressLineOf(v),
+            state: stateLabel(v.state), pill: statePill(v.state), window: windowOf(v.expedition)
+        }
+    }
+    val group = fn(id:str, title:str, states:list<str>):any {
+        {id: id, title: title, items: views /> filter(fn(v:expedition.View):bool { contains(states, v.state) }) /> map(card)}
+    }
+    val sections:list<any> = [
+        group("current", "Running and upcoming", ["running", "upcoming"]),
+        group("won", "Completed", ["completed"]),
+        group("past", "Ended or cancelled", ["ended", "cancelled"])
+    ]
+    val shown:list<any> = sections /> filter(fn(s:any):bool { len((s as {items: list<any>}).items) > 0 })
+    view.page("expeditions", "Expeditions", ctx.dataMode, "expeditions", {hasAny: len(views) > 0, sections: shown})
+}
+
+export val expeditionPage = fn(ctx:Ctx, id:str):str|nil {
+    val found = expedition.find(ctx.db, id)
+    if (found == nil) { return nil }
+    val e = found as expedition.Expedition
+    val v = expedition.view(ctx.db, e, ctx.now)
+    val hasBoss = e.boss != nil
+    val bossLine:str = if (v.health == 0) { "Defeated." } else { "${v.health} ${unitWord(e, v.health)} to go." }
+    view.page("expeditions", e.name, ctx.dataMode, "expedition", {
+        name: e.name, objective: e.objective, narrative: e.narrative, state: stateLabel(v.state), pill: statePill(v.state),
+        window: windowOf(e), scopeLine: scopeLine(e), goal: e.goal, progress: v.progress, progressLine: progressLineOf(v),
+        completedOn: match v.completedAt { nil => nil; t => format.date(t) },
+        hasBoss: hasBoss, boss: e.boss, health: v.health, bossLine: bossLine,
+        hasMilestones: len(v.milestones) > 0,
+        milestones: v.milestones /> map(fn(m:expedition.MilestoneView):any {
+            {name: m.name, percent: m.percent, units: "${m.units} ${unitWord(e, m.units)}", reached: m.reachedAt != nil, status: match m.reachedAt { nil => "Not yet"; t => "Reached ${format.day(t)}" }}
+        }),
+        hasGuilds: len(v.guilds) > 0, unitName: if (e.unit == "projects") { "projects contributing" } else { "quests completed" },
+        guilds: v.guilds /> map(fn(g:expedition.GuildShare):any {
+            {name: g.guildName, href: format.segment(g.guildId), units: g.units, projects: g.projects /> map(fn(p:{id: str, name: str}):any { {name: p.name, href: format.segment(p.id)} })}
+        })
+    })
+}
 
 // People
 
@@ -220,6 +293,7 @@ export val home = fn(ctx:Ctx):str {
     val featured = board.list(ctx.db, openStatuses)
     val recent = feedItems(ctx, activity.recent(ctx.db, 6), achievement.recent(ctx.db, 6), 6)
     val running = promotion.activeAt(promotion.all(ctx.db), ctx.now)
+    val campaigns = expedition.all(ctx.db) /> map(fn(e:expedition.Expedition):expedition.View { expedition.view(ctx.db, e, ctx.now) }) /> filter(fn(v:expedition.View):bool { v.state == "running" })
     val ranked = standings(ctx)
     val projectTotal = ranked /> reduce(0, fn(a:num, r:Standing):num { a + r.projects })
     val s = currentSeason(ctx)
@@ -230,6 +304,7 @@ export val home = fn(ctx:Ctx):str {
         potentialXp: potential.potentialXp, quests: potential.quests, earnedXp: ledger.organisationXp(ctx.db),
         seasonName: seasonName(ctx), seasonNote: seasonNote, projectsLine: "${format.count(projectTotal, "project")} in ${format.count(len(ranked), "guild")}", questsLine: format.count(potential.quests, "quest"),
         bonusXp: bonusTotal(ctx, featured), hasDeals: len(running) > 0, deals: running /> map(fn(p:promotion.Promotion):any { {name: p.name, reward: promotion.rewardLabel(p), endsIn: format.span(promotion.closesAt(p) - ctx.now)} }),
+        hasCampaigns: len(campaigns) > 0, campaigns: campaigns /> map(fn(v:expedition.View):any { {name: v.expedition.name, href: format.segment(v.expedition.id), goal: v.expedition.goal, progress: v.progress, progressLine: progressLineOf(v)} }),
         hasFeatured: len(featured) > 0, featured: questList(ctx, take(featured, 5)),
         hasStandings: len(ranked) > 0,
         standings: ranked /> map(fn(r:Standing):any { {name: r.guild.name, href: format.segment(r.guild.id), seasonXp: r.seasonXp} }),

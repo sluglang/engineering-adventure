@@ -11,6 +11,7 @@ val access = import("adventure.admin.access")
 val promo = import("adventure.game.promotion")
 val seasons = import("adventure.game.season")
 val people = import("adventure.domain.people")
+val expedition = import("adventure.game.expedition")
 
 val key = "0123456789abcdef0123456789abcdef"
 val settings:access.Settings = {key: key, secureCookie: false, failDelayMs: 0}
@@ -111,7 +112,7 @@ export val everyAdministrationPageRenders = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val e = enter(d)
-    ["/admin", "/admin/promotions", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
+    ["/admin", "/admin/promotions", "/admin/expeditions", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
         test.assertEqual(send(e.handle, "GET", path, e.cookie).status, 200)
         nil
     })
@@ -210,4 +211,40 @@ export val peopleAreAddedMovedChosenAndRetiredThroughTheOffice = fn() {
     test.assertEqual(post(e, "/admin/people", "name=Z&contact=&guild=nope").status, 400)
     val audit = send(e.handle, "GET", "/admin/audit", e.cookie).body
     test.assertTrue(has(audit, "person.add") && has(audit, "person.move") && has(audit, "person.visibility") && has(audit, "person.retire"))
+}
+
+val expeditionForm = "name=Java+Renaissance&objective=Move+projects+to+Java+21&narrative=&boss=The+Leviathan&art=ship&starts=2030-01-01&ends=2030-03-01&unit=projects&goal=3&milestones=50%3AHalfway&category=jvm_migration&rules=&subjects=&projects=&guilds="
+
+@test
+export val expeditionsArePreviewedPublishedAndCancelled = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val e = enter(d)
+    val preview = post(e, "/admin/expeditions", "$expeditionForm&step=preview")
+    test.assertEqual(preview.status, 200)
+    test.assertTrue(has(preview.body, "Already 0 of 3 done"))
+    test.assertEqual(expedition.all(d), [])
+    test.assertEqual(post(e, "/admin/expeditions", "$expeditionForm&step=publish").headers["location"], "/admin/expeditions?done=launched")
+    val made = expedition.all(d)
+    test.assertEqual(len(made), 1)
+    test.assertEqual(made[0].milestones, [{name: "Halfway", percent: 50}])
+    test.assertEqual(made[0].boss, "The Leviathan")
+    test.assertEqual(post(e, "/admin/expeditions/cancel", "id=${made[0].id}").status, 303)
+    test.assertTrue((expedition.find(d, made[0].id) as expedition.Expedition).cancelledAt != nil)
+    test.assertEqual(post(e, "/admin/expeditions/cancel", "id=${made[0].id}").status, 400)
+    test.assertTrue(has(send(e.handle, "GET", "/admin/audit", e.cookie).body, "expedition.create"))
+}
+
+@test
+export val badExpeditionInputIsExplained = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val e = enter(d)
+    val noObjective = post(e, "/admin/expeditions", "name=x&objective=&starts=2030-01-01&ends=2030-03-01&unit=projects&goal=3&milestones=&step=publish")
+    test.assertEqual(noObjective.status, 400)
+    test.assertTrue(has(noObjective.body, "plain statement"))
+    test.assertEqual(post(e, "/admin/expeditions", "$expeditionForm&step=publish&goal=0").status, 400)
+    test.assertEqual(post(e, "/admin/expeditions", "name=x&objective=y&starts=2030-01-01&ends=2030-03-01&unit=projects&goal=3&milestones=banana&step=publish").status, 400)
+    test.assertEqual(post(e, "/admin/expeditions", "name=x&objective=y&starts=2030-01-01&ends=2030-03-01&unit=projects&goal=3&milestones=&rules=nope&step=publish").status, 400)
+    test.assertEqual(expedition.all(d), [])
 }

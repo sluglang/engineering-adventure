@@ -3,6 +3,7 @@ val {div} = import("slug.math")
 val json = import("slug.fmt.json")
 val string = import("slug.string")
 val {map, filter, reduce, contains} = import("slug.std")
+val scope = import("adventure.game.scope")
 
 /**
  * Promotions: temporary incentives that add XP to selected improvements. See
@@ -24,10 +25,9 @@ export type Promotion = {
 
 /**
  * What is being rewarded: the quest, where it is, and who owns the project.
+ * Shared with expeditions (see `adventure.game.scope`).
  */
-export type Target = {
-    category: str, rule: str, subject: str, projectId: str, guildId: str|nil, baseXp: num
-}
+export type Target = scope.Target
 
 /**
  * The winning promotion for a target and the extra XP it gives.
@@ -155,27 +155,11 @@ export val activeAt = fn(promotions:list<Promotion>, at:num):list<Promotion> {
     promotions /> filter(fn(p:Promotion):bool { runsAt(p, at) })
 }
 
-val matchesSubject = fn(patterns:list<str>, subject:str):bool {
-    len(patterns /> filter(fn(pattern:str):bool {
-        if (len(pattern) > 0 && pattern[len(pattern) - 1:len(pattern)] == "*") {
-            val prefix = pattern[0:len(pattern) - 1]
-            len(subject) >= len(prefix) && subject[0:len(prefix)] == prefix
-        } else { pattern == subject }
-    })) > 0
-}
-
-val anyOr = fn(allowed:list<str>, value:str):bool { len(allowed) == 0 || contains(allowed, value) }
-
 /**
  * Whether a promotion's filters accept a target. Empty filters accept
  * anything. This does not look at time.
  */
-export val accepts = fn(p:Promotion, t:Target):bool {
-    anyOr(p.categories, t.category) && anyOr(p.rules, t.rule)
-        && (len(p.subjects) == 0 || matchesSubject(p.subjects, t.subject))
-        && anyOr(p.projects, t.projectId)
-        && (len(p.guilds) == 0 || (t.guildId != nil && contains(p.guilds, t.guildId ?? "")))
-}
+export val accepts = fn(p:Promotion, t:Target):bool { scope.accepts(p, t) }
 
 /**
  * The extra XP a promotion gives on `baseXp`. A quest worth nothing earns

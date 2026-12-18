@@ -55,14 +55,14 @@ export val escapesDynamicContent = fn() {
 }
 
 @test
-export val plannedAreasRenderInsideTheShell = fn() {
+export val emptyAreasRenderInsideTheShell = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val h = app.handler(d)
     val r = get(h, "/expeditions") as {status: num}
     test.assertEqual(r.status, 200)
-    test.assertTrue(has(text(r), "Expeditions"))
-    test.assertTrue(has(text(r), "Coming soon"))
+    test.assertTrue(has(text(r), "No expeditions have been launched."))
+    test.assertTrue(has(text(r), "Engineering Adventure"))
 }
 
 @test

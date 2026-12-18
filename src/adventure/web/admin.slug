@@ -17,6 +17,7 @@ val applicability = import("adventure.intelligence.applicability")
 val board = import("adventure.opportunity.board")
 val season = import("adventure.game.season")
 val promotion = import("adventure.game.promotion")
+val expedition = import("adventure.game.expedition")
 
 /**
  * The Game Master's Office: sign-in and the administration pages. Every change
@@ -73,6 +74,7 @@ val notices:map<str, str> = {
     "season": "Season created.", "closed": "Season closed.",
     "declared": "Declared not applicable.", "cleared": "Declaration cleared.",
     "adjusted": "Correction recorded.", "dismissed": "Quest dismissed.",
+    "launched": "Expedition published.", "stood-down": "Expedition cancelled.",
     "added": "Person added.", "edited": "Person updated.", "moved": "Person moved.",
     "visibility": "Choices saved.", "retired": "Person retired."
 }
@@ -80,6 +82,7 @@ val notices:map<str, str> = {
 val sections:list<{key: str, href: str, label: str, note: str}> = [
     {key: "home", href: "/admin", label: "Office", note: ""},
     {key: "promotions", href: "/admin/promotions", label: "Promotions", note: "Publish and cancel Trading Post deals, with a preview"},
+    {key: "expeditions", href: "/admin/expeditions", label: "Expeditions", note: "Launch and cancel campaigns, with a preview"},
     {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
     {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
     {key: "people", href: "/admin/people", label: "People", note: "Add people, move them between guilds, record their honour choices"},
@@ -197,6 +200,69 @@ val promotionsPage = fn(office:Office, visit:Visit, form:map<str, str>, preview:
     }, notice, error)
 }
 
+val milestonesFrom = fn(text:str):list<expedition.Milestone> {
+    list(text) /> map(fn(item:str):expedition.Milestone {
+        val parts = string.split(item, ":")
+        val percent = if (len(parts) == 2) { string.toInt(string.trim(parts[0])) } else { nil }
+        if (percent == nil || len(string.trim(parts[1])) == 0) { throw {type: "admin", msg: "milestones are written like 25:Scouts out, 50:Halfway"} }
+        {name: string.trim(parts[1]), percent: percent as num}
+    })
+}
+
+val expeditionDraftFrom = fn(form:map<str, str>):expedition.Draft {
+    val category = field(form, "category")
+    val art = field(form, "art")
+    val narrative = field(form, "narrative")
+    val boss = field(form, "boss")
+    {
+        id: "", name: field(form, "name"), objective: field(form, "objective"),
+        narrative: if (narrative == "") { nil } else { narrative }, art: if (art == "") { nil } else { art }, boss: if (boss == "") { nil } else { boss },
+        startsAt: dayField(form, "starts"), endsAt: dayField(form, "ends"), unit: field(form, "unit"), goal: number(form, "goal"),
+        milestones: milestonesFrom(field(form, "milestones")),
+        categories: if (category == "") { [] } else { [category] }, rules: list(field(form, "rules")), subjects: list(field(form, "subjects")),
+        projects: list(field(form, "projects")), guilds: list(field(form, "guilds"))
+    }
+}
+
+val expeditionFormValues = fn(ctx:pages.Ctx, form:map<str, str>):any {
+    val keep = fn(name:str, fallback:str):str { form[name] ?? fallback }
+    {
+        name: keep("name", ""), objective: keep("objective", ""), narrative: keep("narrative", ""), boss: keep("boss", ""),
+        arts: choices(["ship", "coin", "broom", "bug", "scroll"], keep("art", "ship")),
+        starts: keep("starts", format.day(ctx.now)), ends: keep("ends", format.day(ctx.now + 30 * 86400000)),
+        units: [
+            {value: "projects", label: "Projects that contribute", selected: keep("unit", "projects") == "projects"},
+            {value: "quests", label: "Quests completed", selected: keep("unit", "projects") == "quests"}
+        ],
+        goal: keep("goal", "5"), milestones: keep("milestones", "25:Scouts out, 50:Halfway, 75:Nearly there"),
+        categories: [
+            {value: "dependency_upgrade", label: "Dependency upgrades", selected: keep("category", "") == "dependency_upgrade"},
+            {value: "jvm_migration", label: "JVM migrations", selected: keep("category", "") == "jvm_migration"},
+            {value: "static_analysis_finding", label: "Static analysis findings", selected: keep("category", "") == "static_analysis_finding"}
+        ],
+        rules: keep("rules", ""), subjects: keep("subjects", ""), projects: keep("projects", ""), guilds: keep("guilds", "")
+    }
+}
+
+val expeditionsPage = fn(office:Office, visit:Visit, form:map<str, str>, preview:ops.ExpeditionPreview|nil, notice:str, error:str):http.Answer {
+    val now = visit.ctx.now
+    val rows:list<any> = expedition.all(office.db) /> map(fn(e:expedition.Expedition):any {
+        val v = expedition.view(office.db, e, now)
+        {
+            id: e.id, href: format.segment(e.id), name: e.name, window: "${format.day(e.startsAt)} to ${format.day(e.endsAt)}",
+            progress: "${v.progress} of ${e.goal}", status: pages.stateLabel(v.state),
+            cancellable: e.cancelledAt == nil && now < expedition.closesAt(e), csrf: visit.session.csrf
+        }
+    })
+    val shown:any = match preview {
+        nil => false
+        p => {summary: "Already ${p.progress} of ${p.goal} done inside its dates. ${format.count(p.covered, "open quest")} (${p.coveredXp} XP) would be in scope today."}
+    }
+    render(office, visit, "expeditions", "Expeditions", "admin-expeditions", {
+        form: expeditionFormValues(visit.ctx, form), preview: shown, hasExpeditions: len(rows) > 0, expeditions: rows
+    }, notice, error)
+}
+
 val seasonsPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
     val rows:list<any> = season.list(office.db) /> map(fn(s:season.Season):any {
         {
@@ -282,7 +348,7 @@ val auditPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answe
  * The domain errors a form can cause; anything else is a real failure and is
  * allowed to propagate.
  */
-val expected:list<str> = ["admin", "promotion", "season", "applicability", "ledger", "domain"]
+val expected:list<str> = ["admin", "promotion", "season", "applicability", "ledger", "domain", "expedition"]
 
 val refusalOf = fn(work:fn<any|nil>):str {
     defer onerror(e) {
@@ -372,6 +438,21 @@ export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:st
         ["POST", "/admin/promotions/cancel", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
             val refusal = refusalOf(fn() { ops.cancelPromotion(db, form["id"] ?? "", byOf(visit)) })
             finish(visit, refusal, "/admin/promotions", "cancelled", fn(m:str):http.Answer { promotionsPage(office, visit, {}, nil, "", m) })
+        })],
+        ["GET", "/admin/expeditions", signedInPage(office, fn(o:Office, v:Visit, n:str, e:str):http.Answer { expeditionsPage(o, v, {}, nil, n, e) })],
+        ["POST", "/admin/expeditions", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val again = fn(message:str):http.Answer { expeditionsPage(office, visit, form, nil, "", message) }
+            if (form["step"] == "publish") {
+                val refusal = refusalOf(fn() { ops.createExpedition(db, visit.ctx.policy, expeditionDraftFrom(form), byOf(visit)) })
+                return finish(visit, refusal, "/admin/expeditions", "launched", again)
+            }
+            var preview:ops.ExpeditionPreview|nil = nil
+            val refusal = refusalOf(fn() { preview = ops.previewExpedition(db, visit.ctx.policy, expeditionDraftFrom(form), visit.ctx.now) })
+            if (refusal == "") { expeditionsPage(office, visit, form, preview, "", "") } else { again(refusal) }
+        })],
+        ["POST", "/admin/expeditions/cancel", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.cancelExpedition(db, form["id"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/expeditions", "stood-down", fn(m:str):http.Answer { expeditionsPage(office, visit, {}, nil, "", m) })
         })],
         ["GET", "/admin/seasons", signedInPage(office, seasonsPage)],
         ["POST", "/admin/seasons", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {

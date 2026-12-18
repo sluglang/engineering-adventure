@@ -21,6 +21,8 @@ export val templates:map<str, str> = {
     "hall-of-fame": str.fromBytes(asset("templates/hall-of-fame.mustache")),
     "people": str.fromBytes(asset("templates/people.mustache")),
     "person": str.fromBytes(asset("templates/person.mustache")),
+    "expeditions": str.fromBytes(asset("templates/expeditions.mustache")),
+    "expedition": str.fromBytes(asset("templates/expedition.mustache")),
     "guild-flyer": str.fromBytes(asset("templates/guild-flyer.mustache")),
     "admin-header": str.fromBytes(asset("templates/admin-header.mustache")),
     "admin-login": str.fromBytes(asset("templates/admin-login.mustache")),
@@ -30,6 +32,7 @@ export val templates:map<str, str> = {
     "admin-applicability": str.fromBytes(asset("templates/admin-applicability.mustache")),
     "admin-ledger": str.fromBytes(asset("templates/admin-ledger.mustache")),
     "admin-quests": str.fromBytes(asset("templates/admin-quests.mustache")),
+    "admin-expeditions": str.fromBytes(asset("templates/admin-expeditions.mustache")),
     "admin-people": str.fromBytes(asset("templates/admin-people.mustache")),
     "admin-audit": str.fromBytes(asset("templates/admin-audit.mustache"))
 }

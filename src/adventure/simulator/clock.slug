@@ -6,6 +6,7 @@ val world = import("adventure.simulator.world")
 val season = import("adventure.game.season")
 val completion = import("adventure.opportunity.completion")
 val promotion = import("adventure.game.promotion")
+val expedition = import("adventure.game.expedition")
 val policyModule = import("adventure.policy.policy")
 
 /**
@@ -110,6 +111,35 @@ export val seedPromotions = fn(d:sqlite.Database, startMs:num):nil {
 }
 
 /**
+ * Three campaigns for the demo, running from the start of the history: one a
+ * boss battle counted in projects, one counted in quests, and one likely to be
+ * won early so the achievements it awards can be seen.
+ */
+export val seedExpeditions = fn(d:sqlite.Database, startMs:num):nil {
+    val make = fn(draft:expedition.Draft):nil { expedition.create(d, draft, startMs); nil }
+    val base = fn(id:str, name:str, objective:str, art:str):expedition.Draft {
+        {
+            id: id, name: name, objective: objective, narrative: nil, art: art, boss: nil,
+            startsAt: startMs, endsAt: startMs + 60 * day, unit: "quests", goal: 6,
+            milestones: [{name: "Scouts out", percent: 25}, {name: "Halfway", percent: 50}, {name: "Nearly there", percent: 75}],
+            categories: [], rules: [], subjects: [], projects: [], guilds: []
+        }
+    }
+    make(base("java-renaissance", "The Java Renaissance", "Move every project to the approved Java LTS release.", "ship") + {
+        narrative: "Deep below the build servers, a runtime older than most careers stirs.", boss: "The Legacy Runtime Leviathan",
+        unit: "projects", goal: 4, categories: ["jvm_migration"]
+    })
+    make(base("spring-migration", "The Great Spring Migration", "Bring every Spring Boot dependency up to the approved version.", "broom") + {
+        narrative: "Version by version, the old framework gives way.", goal: 5, categories: ["dependency_upgrade"], subjects: ["org.springframework*"]
+    })
+    make(base("operation-spotless", "Operation Spotless", "Resolve critical static analysis findings across the estate.", "bug") + {
+        narrative: "Every critical finding fixed is one less thing that wakes someone at night.", boss: "The Swarm",
+        goal: 4, categories: ["static_analysis_finding"], rules: ["finding.critical"]
+    })
+    nil
+}
+
+/**
  * Builds the demo organization: Season I from `startMs`, the first
  * observations, then `ticks` ticks of history, settling after each, and stores
  * the clock. All or nothing, so an interrupted build leaves no half-made world.
@@ -117,6 +147,7 @@ export val seedPromotions = fn(d:sqlite.Database, startMs:num):nil {
 export val bootstrap = fn(d:sqlite.Database, seed:num, ticks:num, startMs:num, tickMs:num, policy:policyModule.Policy):Clock {
     atomic.atomically(d, fn(x:sqlite.Database):Clock {
         seedPromotions(x, startMs)
+        seedExpeditions(x, startMs)
         season.create(x, "season-1", "Season I: The Great Expedition", startMs, startMs + seasonLengthMs, "demo")
         world.run(x, seed, ticks, startMs, tickMs, fn(now:num):nil {
             ensureSeason(x, now)

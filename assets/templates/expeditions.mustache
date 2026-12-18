@@ -1,0 +1,24 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Expeditions</span>
+        <h1 id="page-title" class="headline-lg">Campaigns across the realm</h1>
+        <p class="muted">Projects and guilds working towards a shared engineering goal. Progress comes only from verified improvements.</p>
+      </section>
+      {{#hasAny}}
+      {{#sections}}
+      <section class="card" aria-labelledby="{{id}}-title">
+        <h2 id="{{id}}-title" class="headline-sm">{{title}}</h2>
+        <div class="cards">
+          {{#items}}
+          <a class="card guild-card" href="/expeditions/{{href}}">
+            <svg class="flyer-art" aria-hidden="true"><use href="/static/art.svg#a-{{art}}"/></svg>
+            <h3 class="headline-md">{{name}}</h3>
+            <p>{{objective}}</p>
+            <progress class="level-bar" max="{{goal}}" value="{{progress}}">{{progress}} of {{goal}}</progress>
+            <p class="body-sm muted"><span class="pill {{pill}}">{{state}}</span> {{progressLine}} · {{window}}</p>
+          </a>
+          {{/items}}
+        </div>
+      </section>
+      {{/sections}}
+      {{/hasAny}}
+      {{^hasAny}}<section class="card empty"><p class="muted">No expeditions have been launched.</p></section>{{/hasAny}}

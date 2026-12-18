@@ -1,0 +1,40 @@
+      {{{header}}}
+      <section class="card" aria-labelledby="new-title">
+        <h2 id="new-title" class="headline-sm">New expedition</h2>
+        <p class="body-sm muted">An expedition cannot be edited once published, only cancelled. Progress is counted from verified improvements that earned XP during its dates; nothing is entered by hand.</p>
+        <form class="stack" method="post" action="/admin/expeditions">
+          <input type="hidden" name="csrf" value="{{csrf}}">
+          {{#form}}
+          <label>Name <input type="text" name="name" value="{{name}}" required></label>
+          <label>Objective (plain statement, shown first) <input type="text" name="objective" value="{{objective}}" required></label>
+          <label>Narrative (optional) <input type="text" name="narrative" value="{{narrative}}"></label>
+          <label>Boss (optional name for a boss battle) <input type="text" name="boss" value="{{boss}}"></label>
+          <label>Illustration <select name="art">{{#arts}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/arts}}</select></label>
+          <label>Starts <input type="date" name="starts" value="{{starts}}" required></label>
+          <label>Ends (exclusive) <input type="date" name="ends" value="{{ends}}" required></label>
+          <label>Count <select name="unit">{{#units}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/units}}</select></label>
+          <label>Goal (how many) <input type="number" name="goal" min="1" value="{{goal}}" required></label>
+          <label>Milestones (percent:name, comma separated) <input type="text" name="milestones" value="{{milestones}}" placeholder="25:Scouts out, 50:Halfway"></label>
+          <label>Quest type <select name="category"><option value="">Any</option>{{#categories}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/categories}}</select></label>
+          <label>Scoring rules (comma separated) <input type="text" name="rules" value="{{rules}}" placeholder="jvm.lts_migration"></label>
+          <label>Technologies (comma separated, * for a prefix) <input type="text" name="subjects" value="{{subjects}}" placeholder="org.springframework*"></label>
+          <label>Project ids (comma separated) <input type="text" name="projects" value="{{projects}}"></label>
+          <label>Guild ids (comma separated) <input type="text" name="guilds" value="{{guilds}}"></label>
+          {{/form}}
+          <div class="actions">
+            <button class="btn secondary" type="submit" name="step" value="preview">Preview</button>
+            <button class="btn primary" type="submit" name="step" value="publish">Publish</button>
+          </div>
+        </form>
+        {{#preview}}
+        <h3 class="headline-sm">Preview (not published)</h3>
+        <p>{{summary}}</p>
+        {{/preview}}
+      </section>
+      <section class="card" aria-labelledby="list-title">
+        <h2 id="list-title" class="headline-sm">Expeditions</h2>
+        {{#hasExpeditions}}<div class="table-wrap"><table><thead><tr><th>Name</th><th>Window</th><th>Progress</th><th>Status</th><th></th></tr></thead><tbody>
+          {{#expeditions}}<tr><td><a href="/expeditions/{{href}}">{{name}}</a></td><td>{{window}}</td><td>{{progress}}</td><td>{{status}}</td><td>{{#cancellable}}<form method="post" action="/admin/expeditions/cancel"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}"><button class="btn secondary" type="submit">Cancel</button></form>{{/cancellable}}</td></tr>{{/expeditions}}
+        </tbody></table></div>{{/hasExpeditions}}
+        {{^hasExpeditions}}<p class="muted">No expeditions yet.</p>{{/hasExpeditions}}
+      </section>

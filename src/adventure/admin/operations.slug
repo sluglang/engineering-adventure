@@ -12,6 +12,8 @@ val board = import("adventure.opportunity.board")
 val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val promotion = import("adventure.game.promotion")
+val scope = import("adventure.game.scope")
+val expedition = import("adventure.game.expedition")
 val policyModule = import("adventure.policy.policy")
 
 /**
@@ -28,7 +30,7 @@ val categories:list<str> = ["dependency_upgrade", "jvm_migration", "static_analy
 
 // Promotions
 
-val checkFilters = fn(db:sqlite.Database, policy:policyModule.Policy, d:promotion.Draft):nil {
+val checkFilters = fn(db:sqlite.Database, policy:policyModule.Policy, d:scope.Scope):nil {
     d.categories /> map(fn(c:str):nil { if (!contains(categories, c)) { invalid("unknown quest type: $c") }; nil })
     d.rules /> map(fn(r:str):nil { if (policy.rules[r] == nil) { invalid("unknown scoring rule: $r") }; nil })
     d.projects /> map(fn(p:str):nil { if (portfolio.findProject(db, p) == nil) { invalid("unknown project: $p") }; nil })
@@ -144,6 +146,56 @@ export val dismissQuest = fn(db:sqlite.Database, questId:str, reason:str, by:By)
     atomic.atomically(db, fn(x:sqlite.Database):nil {
         if (!engine.dismiss(x, questId, "dismissed by ${by.actor}: $reason", by.now)) { invalid("only an unverifiable quest can be dismissed") }
         audit.record(x, by.actor, "quest.dismiss", questId, {reason: reason}, by.wall)
+    })
+}
+
+// Expeditions
+
+/**
+ * What a draft expedition would look like if published now: progress already
+ * made inside its dates, and the open quests it covers.
+ */
+export type ExpeditionPreview = {covered: num, coveredXp: num, progress: num, goal: num}
+
+val expeditionOf = fn(d:expedition.Draft, now:num):expedition.Expedition {
+    {
+        id: d.id, name: d.name, objective: d.objective, narrative: d.narrative, art: d.art, boss: d.boss,
+        startsAt: d.startsAt, endsAt: d.endsAt, unit: d.unit, goal: d.goal, milestones: d.milestones,
+        categories: d.categories, rules: d.rules, subjects: d.subjects, projects: d.projects, guilds: d.guilds,
+        createdAt: now, cancelledAt: nil
+    }
+}
+
+export val previewExpedition = fn(db:sqlite.Database, policy:policyModule.Policy, d:expedition.Draft, now:num):ExpeditionPreview {
+    expedition.validate(d)
+    checkFilters(db, policy, d)
+    val e = expeditionOf(d, now)
+    val open = board.list(db, ["available", "partially_satisfied"]) /> filter(fn(l:board.Listing):bool {
+        expedition.covers(e, {category: l.quest.category, rule: l.quest.rule, subject: l.quest.subject, projectId: l.quest.projectId, guildId: l.guildId, baseXp: l.quest.baseXp})
+    })
+    {
+        covered: len(open), coveredXp: open /> reduce(0, fn(a:num, l:board.Listing):num { a + l.quest.baseXp }),
+        progress: expedition.view(db, e, now).progress, goal: d.goal
+    }
+}
+
+export val createExpedition = fn(db:sqlite.Database, policy:policyModule.Policy, d:expedition.Draft, by:By):expedition.Expedition {
+    checkFilters(db, policy, d)
+    atomic.atomically(db, fn(x:sqlite.Database):expedition.Expedition {
+        val made = expedition.create(x, d + {id: "expedition-${secure.token(8)}"}, by.now)
+        audit.record(x, by.actor, "expedition.create", made.id, {name: made.name, unit: made.unit, goal: made.goal, startsAt: made.startsAt, endsAt: made.endsAt}, by.wall)
+        made
+    })
+}
+
+export val cancelExpedition = fn(db:sqlite.Database, id:str, by:By):nil {
+    val found = expedition.find(db, id)
+    if (found == nil) { invalid("no such expedition") }
+    val e = found as expedition.Expedition
+    if (e.cancelledAt != nil || expedition.closesAt(e) <= by.now) { invalid("that expedition has already ended") }
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        expedition.cancel(x, id, by.now)
+        audit.record(x, by.actor, "expedition.cancel", id, {name: e.name, at: by.now}, by.wall)
     })
 }
 

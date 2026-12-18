@@ -334,3 +334,10 @@ td .filters { margin: 0; flex-wrap: nowrap; }
 ul.achievements { margin-top: var(--md); }
 ul.achievements li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: var(--md); align-items: start; }
 @media (max-width: 720px) { ul.achievements li { grid-template-columns: 1fr; } }
+
+progress.level-bar.boss::-webkit-progress-value { background: var(--accent-text); }
+progress.level-bar.boss::-moz-progress-bar { background: var(--accent-text); }
+
+.guild-card .flyer-art { width: 64px; height: 64px; color: var(--primary); }
+.card h3.headline-sm { margin-top: var(--s-4, 1rem); margin-bottom: var(--s-2, .5rem); }
+.card .standings + p, .card p.body-sm + p.body-sm { margin-top: var(--s-2, .5rem); }

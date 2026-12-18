@@ -1,0 +1,244 @@
+val sqlite = import("slug.db.sqlite")
+val {div} = import("slug.math")
+val json = import("slug.fmt.json")
+val {map, filter, reduce, contains} = import("slug.std")
+val std = import("slug.std")
+val scope = import("adventure.game.scope")
+val engine = import("adventure.opportunity.engine")
+
+/**
+ * Expeditions: collaborative campaigns across projects and guilds. See
+ * docs/decisions/2026-12-17-expeditions.md.
+ *
+ * An expedition is data, never edited once made, only cancelled. Everything
+ * about its progress is derived from recorded completion events on every read:
+ * a completion counts when its quest is in scope, its event time falls inside
+ * the window, and it paid XP (a zero-value repeat after a regression counts for
+ * nothing). Progress, boss health, milestones, state and the guild
+ * contributions are never stored.
+ */
+export type Milestone = {name: str, percent: num}
+
+export type Expedition = {
+    id: str, name: str, objective: str, narrative: str|nil, art: str|nil, boss: str|nil,
+    startsAt: num, endsAt: num, unit: str, goal: num, milestones: list<Milestone>,
+    categories: list<str>, rules: list<str>, subjects: list<str>, projects: list<str>, guilds: list<str>,
+    createdAt: num, cancelledAt: num|nil
+}
+
+export type Draft = {
+    id: str, name: str, objective: str, narrative: str|nil, art: str|nil, boss: str|nil,
+    startsAt: num, endsAt: num, unit: str, goal: num, milestones: list<Milestone>,
+    categories: list<str>, rules: list<str>, subjects: list<str>, projects: list<str>, guilds: list<str>
+}
+
+type Row = {
+    id: str, name: str, objective: str, narrative: str|nil, art: str|nil, boss: str|nil,
+    starts_at: num, ends_at: num, unit: str, goal: num, milestones: str,
+    categories: str, rules: str, subjects: str, projects: str, guilds: str,
+    created_at: num, cancelled_at: num|nil
+}
+
+val columns = "id, name, objective, narrative, art, boss, starts_at, ends_at, unit, goal, milestones, categories, rules, subjects, projects, guilds, created_at, cancelled_at"
+
+val invalid = fn(msg:str):never { throw {type: "expedition", msg: msg} }
+
+export val units:list<str> = ["quests", "projects"]
+
+val listOf = fn(text:str):list<str> { json.parse(text) as list<str> }
+
+val milestonesOf = fn(text:str):list<Milestone> {
+    (json.parse(text) as list<map<str, json.Json>>) /> map(fn(m:map<str, json.Json>):Milestone { {name: m["name"] as str, percent: m["percent"] as num} })
+}
+
+val toExpedition = fn(r:Row):Expedition {
+    {
+        id: r.id, name: r.name, objective: r.objective, narrative: r.narrative, art: r.art, boss: r.boss,
+        startsAt: r.starts_at, endsAt: r.ends_at, unit: r.unit, goal: r.goal, milestones: milestonesOf(r.milestones),
+        categories: listOf(r.categories), rules: listOf(r.rules), subjects: listOf(r.subjects),
+        projects: listOf(r.projects), guilds: listOf(r.guilds),
+        createdAt: r.created_at, cancelledAt: r.cancelled_at
+    }
+}
+
+/**
+ * Checks a draft: names, a window, a unit, a whole goal and milestones that are
+ * named percentages strictly between 0 and 100, each used once.
+ */
+export val validate = fn(d:Draft):nil {
+    if (len(d.name) == 0) { invalid("an expedition needs a name") }
+    if (len(d.objective) == 0) { invalid("an expedition needs a plain statement of its objective") }
+    if (d.startsAt >= d.endsAt) { invalid("an expedition must start before it ends") }
+    if (!contains(units, d.unit)) { invalid("progress is counted in quests or projects") }
+    if (d.goal < 1 || d.goal != int(d.goal)) { invalid("the goal must be a whole number of at least 1") }
+    d.milestones /> reduce([], fn(seen:list<num>, m:Milestone):list<num> {
+        if (len(m.name) == 0) { invalid("every milestone needs a name") }
+        if (m.percent < 1 || m.percent > 99 || m.percent != int(m.percent)) { invalid("a milestone is a whole percentage from 1 to 99") }
+        if (contains(seen, m.percent)) { invalid("two milestones share ${m.percent}%") }
+        seen :+ m.percent
+    })
+    nil
+}
+
+export val create = fn(db:sqlite.Database, d:Draft, now:num):Expedition {
+    validate(d)
+    sqlite.exec(db,
+        "INSERT INTO expedition (id, name, objective, narrative, art, boss, starts_at, ends_at, unit, goal, milestones, categories, rules, subjects, projects, guilds, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        d.id, d.name, d.objective, d.narrative, d.art, d.boss, d.startsAt, d.endsAt, d.unit, d.goal,
+        json.stringify(d.milestones), json.stringify(d.categories), json.stringify(d.rules), json.stringify(d.subjects),
+        json.stringify(d.projects), json.stringify(d.guilds), now)
+    {
+        id: d.id, name: d.name, objective: d.objective, narrative: d.narrative, art: d.art, boss: d.boss,
+        startsAt: d.startsAt, endsAt: d.endsAt, unit: d.unit, goal: d.goal, milestones: d.milestones,
+        categories: d.categories, rules: d.rules, subjects: d.subjects, projects: d.projects, guilds: d.guilds,
+        createdAt: now, cancelledAt: nil
+    }
+}
+
+/**
+ * Ends an expedition at `now`. Its derived history is kept. False if it was
+ * already cancelled or does not exist.
+ */
+export val cancel = fn(db:sqlite.Database, id:str, now:num):bool {
+    sqlite.exec(db, "UPDATE expedition SET cancelled_at = ? WHERE id = ? AND cancelled_at IS NULL", now, id) == 1
+}
+
+export val all = fn(db:sqlite.Database):list<Expedition> {
+    (sqlite.query(db, "SELECT $columns FROM expedition ORDER BY starts_at, id") as list<Row>) /> map(toExpedition)
+}
+
+export val find = fn(db:sqlite.Database, id:str):Expedition|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM expedition WHERE id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toExpedition(r)
+        _ => nil
+    }
+}
+
+/**
+ * The instant an expedition stops counting: its end, or the moment it was
+ * cancelled if that is sooner.
+ */
+export val closesAt = fn(e:Expedition):num {
+    match e.cancelledAt {
+        c:num => if (c < e.endsAt) { c } else { e.endsAt }
+        _ => e.endsAt
+    }
+}
+
+// Derivation
+
+/**
+ * One qualifying completion: which quest, which project, and the guild that
+ * owned the project when it happened.
+ */
+export type Contribution = {
+    eventId: str, questId: str, projectId: str, projectName: str, guildId: str, guildName: str,
+    category: str, subject: str, occurredAt: num
+}
+
+type ContributionRow = {
+    event_id: str, quest_id: str, project_id: str, project_name: str, guild_id: str, guild_name: str,
+    category: str, rule: str, subject: str, base_xp: num, occurred_at: num
+}
+
+/**
+ * Whether `target` is in the expedition's scope.
+ */
+export val covers = fn(e:Expedition, t:scope.Target):bool { scope.accepts(e, t) }
+
+val targetOf = fn(r:ContributionRow):scope.Target {
+    {category: r.category, rule: r.rule, subject: r.subject, projectId: r.project_id, guildId: r.guild_id, baseXp: r.base_xp}
+}
+
+/**
+ * Qualifying completions, oldest first.
+ */
+export val contributions = fn(db:sqlite.Database, e:Expedition):list<Contribution> {
+    val rows = sqlite.query(db, "SELECT ev.id AS event_id, o.id AS quest_id, ev.project_id, p.name AS project_name, l.guild_id, g.name AS guild_name, o.category, o.rule, o.subject, o.base_xp, ev.occurred_at FROM engineering_event ev JOIN opportunity o ON o.id = ev.opportunity_id JOIN xp_ledger l ON l.event_id = ev.id AND l.entry = 'award' JOIN project p ON p.id = ev.project_id JOIN guild g ON g.id = l.guild_id WHERE o.base_xp > 0 AND ev.occurred_at >= ? AND ev.occurred_at < ? ORDER BY ev.occurred_at, ev.id", e.startsAt, closesAt(e)) as list<ContributionRow>
+    rows /> filter(fn(r:ContributionRow):bool { covers(e, targetOf(r)) }) /> map(fn(r:ContributionRow):Contribution {
+        {
+            eventId: r.event_id, questId: r.quest_id, projectId: r.project_id, projectName: r.project_name,
+            guildId: r.guild_id, guildName: r.guild_name, category: r.category, subject: r.subject, occurredAt: r.occurred_at
+        }
+    })
+}
+
+type Walk = {seen: list<str>, steps: list<Contribution>}
+
+/**
+ * The contributions that each moved progress by one unit: with unit `quests`
+ * every contribution (a quest completes once); with `projects` the first
+ * contribution of each project.
+ */
+export val steps = fn(e:Expedition, found:list<Contribution>):list<Contribution> {
+    if (e.unit == "quests") { found } else {
+        val start:Walk = {seen: [], steps: []}
+        val picked = found /> reduce(start, fn(acc:Walk, c:Contribution):Walk {
+            if (contains(acc.seen, c.projectId)) { acc } else { {seen: acc.seen :+ c.projectId, steps: acc.steps :+ c} }
+        })
+        picked.steps
+    }
+}
+
+export type MilestoneView = {name: str, percent: num, units: num, reachedAt: num|nil}
+
+export type GuildShare = {guildId: str, guildName: str, units: num, projects: list<{id: str, name: str}>}
+
+export type View = {
+    expedition: Expedition, state: str, progress: num, health: num,
+    completedAt: num|nil, milestones: list<MilestoneView>, guilds: list<GuildShare>,
+    contributors: list<str>
+}
+
+type Pair = {id: str, name: str}
+
+val sharesOf = fn(taken:list<Contribution>):list<GuildShare> {
+    val guildIds = taken /> reduce([], fn(acc:list<str>, c:Contribution):list<str> { if (contains(acc, c.guildId)) { acc } else { acc :+ c.guildId } })
+    val shares = guildIds /> map(fn(gid:str):GuildShare {
+        val mine = taken /> filter(fn(c:Contribution):bool { c.guildId == gid })
+        val projects = mine /> reduce([], fn(acc:list<Pair>, c:Contribution):list<Pair> {
+            if (std.find(acc, fn(p:Pair):bool { p.id == c.projectId }) != nil) { acc } else { acc :+ {id: c.projectId, name: c.projectName} }
+        })
+        {guildId: gid, guildName: mine[0].guildName, units: len(mine), projects: std.sort(projects, fn(a:Pair, b:Pair):bool { a.name < b.name })}
+    })
+    // Guilds compete, so they are ranked by what they contributed (ties by name).
+    std.sort(shares, fn(a:GuildShare, b:GuildShare):bool { a.units > b.units || (a.units == b.units && a.guildName < b.guildName) })
+}
+
+/**
+ * The derived state at `now`: cancelled, completed, upcoming, running or ended.
+ */
+export val view = fn(db:sqlite.Database, e:Expedition, now:num):View {
+    val found = contributions(db, e)
+    val taken = steps(e, found)
+    val progress = len(taken)
+    val done = progress >= e.goal
+    val completedAt:num|nil = if (done) { taken[e.goal - 1].occurredAt } else { nil }
+    val state = if (e.cancelledAt != nil) { "cancelled" }
+        else if (done) { "completed" }
+        else if (now < e.startsAt) { "upcoming" }
+        else if (now < e.endsAt) { "running" }
+        else { "ended" }
+    val ordered = std.sort(e.milestones, fn(a:Milestone, b:Milestone):bool { a.percent < b.percent })
+    val reached = ordered /> map(fn(m:Milestone):MilestoneView {
+        val need = div(e.goal * m.percent + 99, 100)
+        {name: m.name, percent: m.percent, units: need, reachedAt: if (progress >= need) { taken[need - 1].occurredAt } else { nil }}
+    })
+    val contributors = found /> reduce([], fn(acc:list<str>, c:Contribution):list<str> { if (contains(acc, c.projectId)) { acc } else { acc :+ c.projectId } })
+    {
+        expedition: e, state: state, progress: if (progress > e.goal) { e.goal } else { progress },
+        health: if (progress >= e.goal) { 0 } else { e.goal - progress },
+        completedAt: completedAt, milestones: reached, guilds: sharesOf(taken), contributors: contributors
+    }
+}
+
+/**
+ * The project's open quests that fall inside the expedition's scope, judged
+ * against the project's current owner. A project with none has finished its part.
+ */
+export val openInScope = fn(db:sqlite.Database, e:Expedition, projectId:str, owner:str):list<engine.Opportunity> {
+    engine.forProject(db, projectId, ["available", "partially_satisfied", "unverifiable"]) /> filter(fn(q:engine.Opportunity):bool {
+        covers(e, {category: q.category, rule: q.rule, subject: q.subject, projectId: q.projectId, guildId: owner, baseXp: q.baseXp})
+    })
+}

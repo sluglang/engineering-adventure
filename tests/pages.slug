@@ -10,6 +10,7 @@ val p = import("adventure.domain.portfolio")
 val obs = import("adventure.intelligence.observation")
 val seasons = import("adventure.game.season")
 val people = import("adventure.domain.people")
+val expedition = import("adventure.game.expedition")
 val completion = import("adventure.opportunity.completion")
 val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
@@ -418,4 +419,30 @@ export val meSendsVisitorsToTheDirectory = fn() {
     val r = get(app.handler(d), "/me") as {status: num, headers: map<str, str>}
     test.assertEqual(r.status, 303)
     test.assertEqual(r.headers["location"], "/people")
+}
+
+@test
+export val expeditionPagesShowTheObjectiveProgressBossAndGuilds = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    expedition.create(d, {
+        id: "spring", name: "The Great Spring Migration", objective: "Upgrade Spring Boot everywhere.", narrative: "A <script>tale</script> of old versions.",
+        art: "broom", boss: "The Legacy Hydra", startsAt: now - 10 * day, endsAt: now + 20 * day, unit: "quests", goal: 2,
+        milestones: [{name: "Halfway", percent: 50}], categories: ["dependency_upgrade"], rules: [], subjects: ["org.springframework*"], projects: [], guilds: []
+    }, now - 10 * day)
+    val h = app.handler(d)
+    val list = text(get(h, "/expeditions"))
+    test.assertTrue(has(list, "The Great Spring Migration") && has(list, "Upgrade Spring Boot everywhere."))
+    test.assertTrue(has(list, "1 of 2 quests"))
+    val page = text(get(h, "/expeditions/spring", {id: "spring"}))
+    test.assertTrue(has(page, "The objective") && has(page, "Upgrade Spring Boot everywhere."))
+    test.assertTrue(has(page, "The Legacy Hydra") && has(page, "1 quest to go"))
+    test.assertTrue(has(page, "Halfway") && has(page, "Reached"))
+    test.assertTrue(has(page, "/guilds/g1") && has(page, "/projects/p1"))
+    test.assertTrue(has(page, "Technologies: org.springframework*"))
+    // Story text is escaped, never raw.
+    test.assertTrue(has(page, "&lt;script&gt;tale&lt;/script&gt;"))
+    test.assertFalse(has(page, "<script>tale"))
+    test.assertTrue(has(text(get(h, "/")), "Expeditions underway"))
+    test.assertEqual(status(get(h, "/expeditions/nope", {id: "nope"})), 404)
 }

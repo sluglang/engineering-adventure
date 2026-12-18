@@ -1,6 +1,6 @@
 # Expeditions and boss battles
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -55,11 +55,14 @@ earlier event time lands in the right place, like seasons.
 the window, dated by the completing event), ended without completing, and
 cancelled. A cancelled expedition keeps its derived history.
 
-**Collaboration, not competition.** Pages show collective progress and list the
-participating guilds (attributed to the guild that owned the project at the
-time, as the ledger does) with the projects each contributed, alphabetically.
-Nothing ranks guilds, projects or people by contribution, and no individual is
-named as a contributor.
+**Collaboration among projects, competition among guilds, never individuals.**
+Guilds compete, as they do for seasonal XP, so an expedition page may rank the
+participating guilds by what their projects contributed (in the unit of the
+expedition, attributed to the guild that owned the project at the time, as the
+ledger does) and shows the projects behind each. Ranking is by guild only:
+projects are listed alphabetically within a guild, no individual is named as a
+contributor, and nothing anywhere ranks or counts people. Progress and the boss
+are collective: every guild's contribution moves the same bar.
 
 **Two achievements are defined, both event achievements earned once per
 expedition per project** (recorded with the expedition in the evidence, so
