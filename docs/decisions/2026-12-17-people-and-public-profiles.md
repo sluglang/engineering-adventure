@@ -1,6 +1,6 @@
 # People, guild members and public profiles
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 

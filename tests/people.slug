@@ -1,0 +1,100 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val {map} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val people = import("adventure.domain.people")
+
+val day = 24 * 3600000
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    d
+}
+
+val names = fn(list:list<people.Person>):list<str> { list /> map(fn(x:people.Person):str { x.name }) }
+
+@test
+export val aNewPersonIsInTheDirectoryWithNoHonourSwitchesOn = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val a = people.create(d, "a", "Ada Lovelace", "ada@example.test", "g1", 0)
+    test.assertEqual(a.contact, "ada@example.test")
+    test.assertFalse(a.showProfile || a.showFeed || a.showHall || a.showSpectator)
+    test.assertEqual(names(people.directory(d)), ["Ada Lovelace"])
+    test.assertEqual(people.currentGuild(d, "a"), "g1")
+    test.assertEqual(people.create(d, "b", "Bo", "", "g1", 0).contact, nil)
+}
+
+@test
+export val theDirectoryIsAlphabeticalAndCanBeFiltered = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    people.create(d, "1", "carol", nil, "g1", 0)
+    people.create(d, "2", "Alice", nil, "g2", 0)
+    people.create(d, "3", "Bob", nil, "g1", 0)
+    test.assertEqual(names(people.directory(d)), ["Alice", "Bob", "carol"])
+    test.assertEqual(names(people.membersOf(d, "g1")), ["Bob", "carol"])
+    test.assertEqual(names(people.directory(d, "", "ALI")), ["Alice"])
+    test.assertEqual(names(people.directory(d, "g1", "a")), ["carol"])
+    // The search is literal, not a pattern.
+    test.assertEqual(people.directory(d, "", "%"), [])
+}
+
+@test
+export val movingAPersonKeepsTheirHistory = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    people.create(d, "a", "Ada", nil, "g1", 0)
+    people.move(d, "a", "g2", 5 * day)
+    test.assertEqual(people.currentGuild(d, "a"), "g2")
+    test.assertEqual(people.history(d, "a"), [
+        {personId: "a", guildId: "g1", from: 0, to: 5 * day},
+        {personId: "a", guildId: "g2", from: 5 * day, to: nil}
+    ])
+    test.assertEqual(people.membersOf(d, "g1"), [])
+    test.assertThrows(fn() { people.move(d, "a", "g2", 6 * day) }, "domain")
+    test.assertThrows(fn() { people.move(d, "a", "nope", 6 * day) }, "domain")
+    test.assertThrows(fn() { people.move(d, "a", "g1", 1 * day) }, "domain")
+    test.assertEqual(len(people.history(d, "a")), 2)
+}
+
+@test
+export val aRetiredPersonIsHiddenEverywhere = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    people.create(d, "a", "Ada", nil, "g1", 0)
+    people.create(d, "b", "Bo", nil, "g1", 0)
+    people.retire(d, "a", day)
+    test.assertEqual(names(people.directory(d)), ["Bo"])
+    test.assertEqual(names(people.membersOf(d, "g1")), ["Bo"])
+    test.assertEqual(people.findPublic(d, "a"), nil)
+    test.assertTrue(people.find(d, "a") != nil)
+    test.assertEqual(people.currentGuild(d, "a"), nil)
+    test.assertThrows(fn() { people.edit(d, "a", "Ada L", nil) }, "domain")
+    test.assertThrows(fn() { people.retire(d, "a", 2 * day) }, "domain")
+}
+
+@test
+export val inputIsValidated = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { people.create(d, "a", "", nil, "g1", 0) }, "domain")
+    test.assertThrows(fn() { people.create(d, "a", "Ada", nil, "nope", 0) }, "domain")
+    test.assertThrows(fn() { people.create(d, "a", "x" + "x" + "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", nil, "g1", 0) }, "domain")
+    test.assertEqual(people.directory(d), [])
+}
+
+@test
+export val honourSwitchesAreSeparate = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    people.create(d, "a", "Ada", nil, "g1", 0)
+    people.setHonourVisibility(d, "a", true, false, true, false)
+    val a = people.find(d, "a") as people.Person
+    test.assertTrue(a.showProfile && a.showHall)
+    test.assertFalse(a.showFeed || a.showSpectator)
+}

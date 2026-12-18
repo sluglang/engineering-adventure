@@ -15,6 +15,7 @@ val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val activity = import("adventure.game.activity")
 val achievement = import("adventure.game.achievement")
+val people = import("adventure.domain.people")
 val level = import("adventure.game.level")
 val promotion = import("adventure.game.promotion")
 
@@ -41,6 +42,45 @@ val pillFor = fn(status:str):str {
 val take = fn<T>(items:list<T>, n:num):list<T> { if (len(items) <= n) { items } else { items[0:n] } }
 
 val openStatuses:list<str> = ["available", "partially_satisfied"]
+
+// People
+
+val guildName = fn(ctx:Ctx, id:str):str { match portfolio.findGuild(ctx.db, id) { nil => id; g => g.name } }
+
+export val peopleDirectory = fn(ctx:Ctx, query:map<str, str>):str {
+    val guildFilter = parameter(query, "guild")
+    val text = parameter(query, "q")
+    val found = people.directory(ctx.db, guildFilter, string.trim(text))
+    view.page("people", "People", ctx.dataMode, "people", {
+        q: text, guildOptions: guildOptions(ctx, guildFilter), hasPeople: len(found) > 0,
+        people: found /> map(fn(x:people.Person):any {
+            val guild:str|nil = people.currentGuild(ctx.db, x.id)
+            {
+                name: x.name, href: format.segment(x.id), contact: x.contact,
+                guildName: match guild { nil => nil; g => guildName(ctx, g) }, guildHref: format.segment(guild ?? "")
+            }
+        })
+    })
+}
+
+/**
+ * A person's Trophy Cabinet. Their directory details are public; honours would
+ * appear only if they have chosen to show them. There is no score or rank.
+ */
+export val person = fn(ctx:Ctx, id:str):str|nil {
+    val found = people.findPublic(ctx.db, id)
+    if (found == nil) { return nil }
+    val x = found as people.Person
+    val guild:str|nil = people.currentGuild(ctx.db, x.id)
+    view.page("people", x.name, ctx.dataMode, "person", {
+        name: x.name, contact: x.contact, showsHonours: x.showProfile,
+        guildName: match guild { nil => nil; g => guildName(ctx, g) }, guildHref: format.segment(guild ?? ""),
+        history: people.history(ctx.db, x.id) /> map(fn(m:people.Membership):any {
+            val span:str = match m.to { nil => "since ${format.date(m.from)}"; t => "${format.date(m.from)} to ${format.date(t)}" }
+            {name: guildName(ctx, m.guildId), href: format.segment(m.guildId), span: span}
+        })
+    })
+}
 
 // Quests
 
@@ -276,12 +316,14 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
     val quests = board.list(ctx.db, openStatuses, g.id)
     val recent = feedItems(ctx, activity.forGuild(ctx.db, g.id, 8), achievement.forGuild(ctx.db, g.id, 8), 8)
     val owned = portfolio.projectsOf(ctx.db, g.id)
+    val members = people.membersOf(ctx.db, g.id)
     view.page("guilds", g.name, ctx.dataMode, "guild", {
         name: g.name, motto: g.motto, description: g.description, seasonName: seasonName(ctx),
         seasonXp: mineXp, lifetimeXp: mineLife,
         rankNote: "ranked ${rank + 1} of ${len(ranked)} this season",
         potentialXp: minePotential, questsLine: format.count(mineQuests, "quest"), bonusXp: bonusTotal(ctx, quests), hasFlyer: true, flyerHref: format.segment(g.id), projectCount: len(owned),
         hasQuests: len(quests) > 0, questList: questList(ctx, take(quests, 10)),
+        hasMembers: len(members) > 0, members: members /> map(fn(x:people.Person):any { {name: x.name, href: format.segment(x.id), contact: x.contact} }),
         hasProjects: len(owned) > 0,
         projects: owned /> map(fn(p:portfolio.Project):any {
             {name: p.name, href: format.segment(p.id), lifetimeXp: ledger.lifetimeXp(ctx.db, p.id), levelTitle: level.standingFor(ctx.policy.levels, ledger.lifetimeXp(ctx.db, p.id)).level.title}

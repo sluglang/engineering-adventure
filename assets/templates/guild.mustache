@@ -24,6 +24,11 @@
           {{^hasProjects}}<p class="muted">This guild owns no projects.</p>{{/hasProjects}}
         </section>
       </div>
+      <section class="card" aria-labelledby="members-title">
+        <h2 id="members-title" class="headline-sm">Members</h2>
+        {{#hasMembers}}<ul class="plain">{{#members}}<li><a href="/people/{{href}}">{{name}}</a><span class="body-sm muted">{{contact}}</span></li>{{/members}}</ul>{{/hasMembers}}
+        {{^hasMembers}}<p class="muted">No members are listed for this guild.</p>{{/hasMembers}}
+      </section>
       <section class="card" aria-labelledby="recent-title">
         <h2 id="recent-title" class="headline-sm">Recent accomplishments</h2>
         {{#hasRecent}}{{{recent}}}{{/hasRecent}}

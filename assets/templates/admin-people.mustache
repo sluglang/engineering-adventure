@@ -1,0 +1,50 @@
+      {{{header}}}
+      <section class="card" aria-labelledby="new-title">
+        <h2 id="new-title" class="headline-sm">Add a person</h2>
+        <p class="body-sm muted">People and their guild are public to everyone who can reach the application, as soon as they are added. Honour switches below are private choices that default to off.</p>
+        <form class="stack" method="post" action="/admin/people">
+          <input type="hidden" name="csrf" value="{{csrf}}">
+          <label>Name <input type="text" name="name" required maxlength="80"></label>
+          <label>Contact (work email or chat handle, shown publicly as plain text) <input type="text" name="contact" maxlength="120"></label>
+          <label>Guild <select name="guild" required>{{#guildOptions}}<option value="{{value}}">{{label}}</option>{{/guildOptions}}</select></label>
+          <button class="btn primary" type="submit">Add person</button>
+        </form>
+      </section>
+      <section class="card"><h2 class="headline-sm">People</h2>
+        {{#hasPeople}}
+        <p class="body-sm muted">There is no sign-in for ordinary users yet, so honour switches are recorded here on the person's instruction, and every change is audited.</p>
+        {{#people}}
+        <details class="stack">
+          <summary><strong>{{name}}</strong> <span class="muted">{{guildName}}</span> {{#retired}}<span class="pill neutral">Retired</span>{{/retired}}</summary>
+          {{^retired}}
+          <form class="stack" method="post" action="/admin/people/edit">
+            <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}">
+            <label>Name <input type="text" name="name" value="{{name}}" required maxlength="80"></label>
+            <label>Contact <input type="text" name="contact" value="{{contact}}" maxlength="120"></label>
+            <button class="btn secondary" type="submit">Save</button>
+          </form>
+          <form class="stack" method="post" action="/admin/people/move">
+            <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}">
+            <label>Move to <select name="guild">{{#guildOptions}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/guildOptions}}</select></label>
+            <button class="btn secondary" type="submit">Move</button>
+          </form>
+          <form class="stack" method="post" action="/admin/people/visibility">
+            <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}">
+            <fieldset><legend>Show this person's honours in</legend>
+              <label><input type="checkbox" name="profile" value="1"{{#showProfile}} checked{{/showProfile}}> their profile</label>
+              <label><input type="checkbox" name="feed" value="1"{{#showFeed}} checked{{/showFeed}}> celebration feeds</label>
+              <label><input type="checkbox" name="hall" value="1"{{#showHall}} checked{{/showHall}}> the Hall of Fame</label>
+              <label><input type="checkbox" name="spectator" value="1"{{#showSpectator}} checked{{/showSpectator}}> the spectator display</label>
+            </fieldset>
+            <button class="btn secondary" type="submit">Save choices</button>
+          </form>
+          <form method="post" action="/admin/people/retire">
+            <input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}">
+            <button class="btn secondary" type="submit">Retire (hides them everywhere)</button>
+          </form>
+          {{/retired}}
+        </details>
+        {{/people}}
+        {{/hasPeople}}
+        {{^hasPeople}}<p class="muted">No one has been added yet.</p>{{/hasPeople}}
+      </section>

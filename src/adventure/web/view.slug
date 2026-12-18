@@ -20,7 +20,7 @@ export val primaryNav:list<NavItem> = [
 ]
 
 export val utilityNav:list<NavItem> = [
-    {key: "me", href: "/me", label: "Trophy Cabinet", icon: "trophy"},
+    {key: "people", href: "/people", label: "People", icon: "trophy"},
     {key: "admin", href: "/admin", label: "Game Master's Office", icon: "tune"}
 ]
 
@@ -39,6 +39,8 @@ val parsed:map<str, mustache.Template> = {
     "quest-list": mustache.parse(assets.templates["quest-list"] ?? ""),
     "trading-post": mustache.parse(assets.templates["trading-post"] ?? ""),
     "hall-of-fame": mustache.parse(assets.templates["hall-of-fame"] ?? ""),
+    "people": mustache.parse(assets.templates["people"] ?? ""),
+    "person": mustache.parse(assets.templates["person"] ?? ""),
     "guild-flyer": mustache.parse(assets.templates["guild-flyer"] ?? ""),
     "admin-header": mustache.parse(assets.templates["admin-header"] ?? ""),
     "admin-login": mustache.parse(assets.templates["admin-login"] ?? ""),
@@ -48,6 +50,7 @@ val parsed:map<str, mustache.Template> = {
     "admin-applicability": mustache.parse(assets.templates["admin-applicability"] ?? ""),
     "admin-ledger": mustache.parse(assets.templates["admin-ledger"] ?? ""),
     "admin-quests": mustache.parse(assets.templates["admin-quests"] ?? ""),
+    "admin-people": mustache.parse(assets.templates["admin-people"] ?? ""),
     "admin-audit": mustache.parse(assets.templates["admin-audit"] ?? "")
 }
 

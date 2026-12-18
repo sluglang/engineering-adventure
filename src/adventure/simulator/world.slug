@@ -8,6 +8,7 @@ val portfolio = import("adventure.domain.portfolio")
 val observation = import("adventure.intelligence.observation")
 val collection = import("adventure.intelligence.collection")
 val applicability = import("adventure.intelligence.applicability")
+val people = import("adventure.domain.people")
 
 /**
  * The simulated engineering organization. It writes only through the same
@@ -71,6 +72,34 @@ export val roster:list<RosterProject> = [
  */
 export val steady:list<str> = ["ledger-core"]
 export val settling:list<str> = ["build-tools"]
+
+/**
+ * The demo's people: invented names, contacts on the reserved example.test
+ * domain, none of them real. One moves guild at tick 30 and one is retired at
+ * tick 45, so the directory shows history and hiding.
+ */
+export type RosterPerson = {id: str, name: str, guild: str}
+
+export val crew:list<RosterPerson> = [
+    {id: "mara-quill", name: "Mara Quill", guild: "underwriting"},
+    {id: "jonas-whitlock", name: "Jonas Whitlock", guild: "underwriting"},
+    {id: "priya-nandakumar", name: "Priya Nandakumar", guild: "underwriting"},
+    {id: "eli-brandt", name: "Eli Brandt", guild: "underwriting"},
+    {id: "tomas-reyes", name: "Tomas Reyes", guild: "claims"},
+    {id: "ines-ward", name: "Ines Ward", guild: "claims"},
+    {id: "noor-haddad", name: "Noor Haddad", guild: "claims"},
+    {id: "felix-aaronson", name: "Felix Aaronson", guild: "claims"},
+    {id: "grace-okafor", name: "Grace Okafor", guild: "billing"},
+    {id: "liam-castellanos", name: "Liam Castellanos", guild: "billing"},
+    {id: "yuki-tanabe", name: "Yuki Tanabe", guild: "billing"},
+    {id: "rosa-delgado", name: "Rosa Delgado", guild: "billing"},
+    {id: "sven-lindqvist", name: "Sven Lindqvist", guild: "platform"},
+    {id: "amara-boateng", name: "Amara Boateng", guild: "platform"},
+    {id: "callum-reid", name: "Callum Reid", guild: "platform"},
+    {id: "zofia-kowal", name: "Zofia Kowal", guild: "platform"}
+]
+
+val contactFor = fn(name:str):str { string.join(string.split(string.lower(name), " "), ".") + "@example.test" }
 
 export val simulatedKinds:list<str> = ["jvm_version", "dependency_inventory", "static_analysis_finding"]
 
@@ -259,6 +288,7 @@ export val populate = fn(d:sqlite.Database, seed:num, now:num):nil {
             applicability.declareNotApplicable(d, p.id, "jvm_version", now, "Python project: no JVM")
         }
     })
+    crew /> each(fn(x) { people.create(d, x.id, x.name, contactFor(x.name), x.guild, now) })
     val rng = tickRng(seed, 0)
     roster /> each(fn(p) {
         simulatedKinds
@@ -281,6 +311,8 @@ export val tick = fn(d:sqlite.Database, seed:num, tickNo:num, now:num):nil {
             /> filter(fn(k) { !(p.stack == "python" && k == "jvm_version") })
             /> each(fn(k) { observeOne(d, rng, p, tickNo, k, now) })
     })
+    if (tickNo == 30 && people.find(d, "tomas-reyes") != nil) { people.move(d, "tomas-reyes", "platform", now) }
+    if (tickNo == 45 && people.find(d, "ines-ward") != nil) { people.retire(d, "ines-ward", now) }
     if (rng.below(100) < 3) {
         val p = rng.pick(roster) as RosterProject
         val owner = portfolio.currentOwner(d, p.id)

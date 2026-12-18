@@ -107,5 +107,15 @@ export val all:list<Migration> = [
             "CREATE TRIGGER achievement_lapse_no_update BEFORE UPDATE ON achievement_lapse BEGIN SELECT RAISE(ABORT, 'achievement_lapse is append-only'); END",
             "CREATE TRIGGER achievement_lapse_no_delete BEFORE DELETE ON achievement_lapse BEGIN SELECT RAISE(ABORT, 'achievement_lapse is append-only'); END"
         ]
+    },
+    {
+        version: 12,
+        name: "people",
+        statements: [
+            "CREATE TABLE person (id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK (length(name) > 0), contact TEXT, show_profile INTEGER NOT NULL DEFAULT 0 CHECK (show_profile IN (0, 1)), show_feed INTEGER NOT NULL DEFAULT 0 CHECK (show_feed IN (0, 1)), show_hall INTEGER NOT NULL DEFAULT 0 CHECK (show_hall IN (0, 1)), show_spectator INTEGER NOT NULL DEFAULT 0 CHECK (show_spectator IN (0, 1)), created_at INTEGER NOT NULL, retired_at INTEGER)",
+            "CREATE TABLE person_membership (id INTEGER PRIMARY KEY AUTOINCREMENT, person_id TEXT NOT NULL REFERENCES person(id), guild_id TEXT NOT NULL REFERENCES guild(id), from_at INTEGER NOT NULL, to_at INTEGER, CHECK (to_at IS NULL OR from_at <= to_at))",
+            "CREATE UNIQUE INDEX person_membership_current ON person_membership (person_id) WHERE to_at IS NULL",
+            "CREATE INDEX person_membership_guild ON person_membership (guild_id, to_at)"
+        ]
     }
 ]

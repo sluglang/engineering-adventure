@@ -1,0 +1,21 @@
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">People</span>
+        <h1 id="page-title" class="headline-lg">The people of the guilds</h1>
+        <p class="muted">Who to ask. Everyone is listed alphabetically; there are no scores and no rankings here.</p>
+        <form class="filters" method="get" action="/people">
+          <label>Search <input type="search" name="q" value="{{q}}" placeholder="Name"></label>
+          <label>Guild <select name="guild"><option value="">All guilds</option>{{#guildOptions}}<option value="{{value}}"{{#selected}} selected{{/selected}}>{{label}}</option>{{/guildOptions}}</select></label>
+          <button class="btn secondary" type="submit">Filter</button>
+        </form>
+      </section>
+      <section class="card">
+        {{#hasPeople}}
+        <div class="table-wrap"><table>
+          <thead><tr><th>Name</th><th>Guild</th><th>Contact</th></tr></thead>
+          <tbody>
+          {{#people}}<tr><td><a href="/people/{{href}}">{{name}}</a></td><td>{{#guildName}}<a href="/guilds/{{guildHref}}">{{guildName}}</a>{{/guildName}}</td><td>{{contact}}</td></tr>{{/people}}
+          </tbody>
+        </table></div>
+        {{/hasPeople}}
+        {{^hasPeople}}<p class="muted">No one matches.</p>{{/hasPeople}}
+      </section>

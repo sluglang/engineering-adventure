@@ -59,6 +59,9 @@ failures before changing the environment.
     a tick-number script so the demo can show Zen Master and Legacy Slayer.
   - `src/adventure/game/promotion.slug`: promotions (data), eligibility, single
     best offer, half-up bonus; `completion.slug` records promo XP on the ledger.
+  - `src/adventure/domain/people.slug`: people (public directory, nothing
+    scored or ranked), membership intervals, honour-visibility switches, retire.
+    Managed in the Office; public at `/people` and `/people/:id`.
   - `src/adventure/game/achievement.slug`: project achievements (append-only
     awards and lapses, repeatable; Zen Master needs a steady period, derived
     from quest and observation history); evaluated at the end of

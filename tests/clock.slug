@@ -3,6 +3,8 @@ val sqlite = import("slug.db.sqlite")
 val {map, range, filter} = import("slug.std")
 val db = import("adventure.persistence.db")
 val clock = import("adventure.simulator.clock")
+val world = import("adventure.simulator.world")
+val people = import("adventure.domain.people")
 val seasons = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val policyModule = import("adventure.policy.policy")
@@ -130,4 +132,19 @@ export val scriptedProjectsEarnZenMasterAndLegacySlayer = fn() {
     test.assertEqual(len(rows /> filter(fn(r:AwardRow):bool { r.project_id == "build-tools" && r.achievement == "legacy-slayer" })), 1)
     // Nothing else becomes calm by accident.
     test.assertEqual(len(rows /> filter(fn(r:AwardRow):bool { r.achievement == "zen-master" })), 2)
+}
+
+@test
+export val theDemoHasFictionalPeopleWhoMoveAndRetire = fn() {
+    val d = demoDb()
+    defer { sqlite.close(d) }
+    world.run(d, 42, 46, start, 6 * hour)
+    test.assertEqual(len(people.everyone(d)), 16)
+    // One has been retired by tick 45, so fifteen are listed.
+    test.assertEqual(len(people.directory(d)), 15)
+    test.assertEqual(people.findPublic(d, "ines-ward"), nil)
+    test.assertEqual(people.currentGuild(d, "tomas-reyes"), "platform")
+    test.assertEqual(len(people.history(d, "tomas-reyes")), 2)
+    val contact = (people.find(d, "mara-quill") as people.Person).contact
+    test.assertEqual(contact, "mara.quill@example.test")
 }

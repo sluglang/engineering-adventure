@@ -11,6 +11,7 @@ val access = import("adventure.admin.access")
 val audit = import("adventure.admin.audit")
 val ops = import("adventure.admin.operations")
 val portfolio = import("adventure.domain.portfolio")
+val people = import("adventure.domain.people")
 val observation = import("adventure.intelligence.observation")
 val applicability = import("adventure.intelligence.applicability")
 val board = import("adventure.opportunity.board")
@@ -71,7 +72,9 @@ val notices:map<str, str> = {
     "published": "Promotion published.", "cancelled": "Promotion cancelled.",
     "season": "Season created.", "closed": "Season closed.",
     "declared": "Declared not applicable.", "cleared": "Declaration cleared.",
-    "adjusted": "Correction recorded.", "dismissed": "Quest dismissed."
+    "adjusted": "Correction recorded.", "dismissed": "Quest dismissed.",
+    "added": "Person added.", "edited": "Person updated.", "moved": "Person moved.",
+    "visibility": "Choices saved.", "retired": "Person retired."
 }
 
 val sections:list<{key: str, href: str, label: str, note: str}> = [
@@ -79,6 +82,7 @@ val sections:list<{key: str, href: str, label: str, note: str}> = [
     {key: "promotions", href: "/admin/promotions", label: "Promotions", note: "Publish and cancel Trading Post deals, with a preview"},
     {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
     {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
+    {key: "people", href: "/admin/people", label: "People", note: "Add people, move them between guilds, record their honour choices"},
     {key: "ledger", href: "/admin/ledger", label: "Ledger", note: "Correct awards"},
     {key: "quests", href: "/admin/quests", label: "Unverifiable quests", note: "Set aside quests that cannot be verified"},
     {key: "audit", href: "/admin/audit", label: "Audit log", note: "Everything that was changed"}
@@ -221,6 +225,23 @@ val applicabilityPage = fn(office:Office, visit:Visit, notice:str, error:str):ht
         projectOptions: projects /> map(fn(p:ProjectRow):any { {value: p.id, label: p.name} }),
         kindOptions: observation.kinds /> map(fn(k:str):any { {value: k, label: string.join(string.split(k, "_"), " ")} }),
         hasDeclarations: len(declared) > 0, declarations: declared
+    }, notice, error)
+}
+
+val peoplePage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val guilds = portfolio.listGuilds(office.db)
+    val rows:list<any> = people.everyone(office.db) /> map(fn(x:people.Person):any {
+        val current:str = people.currentGuild(office.db, x.id) ?? ""
+        {
+            id: x.id, name: x.name, contact: x.contact, retired: x.retiredAt != nil, csrf: visit.session.csrf,
+            guildName: match portfolio.findGuild(office.db, current) { nil => ""; g => g.name },
+            guildOptions: guilds /> map(fn(g:portfolio.Guild):any { {value: g.id, label: g.name, selected: g.id == current} }),
+            showProfile: x.showProfile, showFeed: x.showFeed, showHall: x.showHall, showSpectator: x.showSpectator
+        }
+    })
+    render(office, visit, "people", "People", "admin-people", {
+        guildOptions: guilds /> map(fn(g:portfolio.Guild):any { {value: g.id, label: g.name} }),
+        hasPeople: len(rows) > 0, people: rows
     }, notice, error)
 }
 
@@ -369,6 +390,28 @@ export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:st
         ["POST", "/admin/applicability/clear", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
             val refusal = refusalOf(fn() { ops.clearNotApplicable(db, form["project"] ?? "", form["kind"] ?? "", byOf(visit)) })
             finish(visit, refusal, "/admin/applicability", "cleared", fn(m:str):http.Answer { applicabilityPage(office, visit, "", m) })
+        })],
+        ["GET", "/admin/people", signedInPage(office, peoplePage)],
+        ["POST", "/admin/people", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.addPerson(db, field(form, "name"), field(form, "contact"), form["guild"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/people", "added", fn(m:str):http.Answer { peoplePage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/people/edit", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.editPerson(db, form["id"] ?? "", field(form, "name"), field(form, "contact"), byOf(visit)) })
+            finish(visit, refusal, "/admin/people", "edited", fn(m:str):http.Answer { peoplePage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/people/move", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.movePerson(db, form["id"] ?? "", form["guild"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/people", "moved", fn(m:str):http.Answer { peoplePage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/people/visibility", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val on = fn(name:str):bool { (form[name] ?? "") != "" }
+            val refusal = refusalOf(fn() { ops.setHonourVisibility(db, form["id"] ?? "", on("profile"), on("feed"), on("hall"), on("spectator"), byOf(visit)) })
+            finish(visit, refusal, "/admin/people", "visibility", fn(m:str):http.Answer { peoplePage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/people/retire", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.retirePerson(db, form["id"] ?? "", byOf(visit)) })
+            finish(visit, refusal, "/admin/people", "retired", fn(m:str):http.Answer { peoplePage(office, visit, "", m) })
         })],
         ["GET", "/admin/ledger", signedInPage(office, ledgerPage)],
         ["POST", "/admin/ledger/adjust", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {

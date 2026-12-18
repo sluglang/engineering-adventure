@@ -1,0 +1,19 @@
+      <nav class="crumbs body-sm" aria-label="Breadcrumb"><a href="/people">People</a> / {{name}}</nav>
+      <section class="card" aria-labelledby="page-title">
+        <span class="eyebrow accent">Trophy Cabinet</span>
+        <h1 id="page-title" class="headline-lg">{{name}}</h1>
+        <p class="muted">{{#guildName}}Member of <a href="/guilds/{{guildHref}}">{{guildName}}</a>.{{/guildName}}</p>
+        {{#contact}}<p>Contact: {{contact}}</p>{{/contact}}
+      </section>
+      <div class="grid-2">
+        <section class="card" aria-labelledby="honours-title">
+          <h2 id="honours-title" class="headline-sm">Honours</h2>
+          {{#showsHonours}}<p class="muted">No honours have been recorded yet.</p>{{/showsHonours}}
+          {{^showsHonours}}<p class="muted">Honours appear here when this person has chosen to show them.</p>{{/showsHonours}}
+          <p class="body-sm muted">Honours recognise contributions. They are never ranked and never worth XP.</p>
+        </section>
+        <section class="card" aria-labelledby="history-title">
+          <h2 id="history-title" class="headline-sm">Guild history</h2>
+          <ul class="plain">{{#history}}<li><a href="/guilds/{{href}}">{{name}}</a><span class="body-sm muted">{{span}}</span></li>{{/history}}</ul>
+        </section>
+      </div>

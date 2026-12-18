@@ -9,6 +9,7 @@ val db = import("adventure.persistence.db")
 val p = import("adventure.domain.portfolio")
 val obs = import("adventure.intelligence.observation")
 val seasons = import("adventure.game.season")
+val people = import("adventure.domain.people")
 val completion = import("adventure.opportunity.completion")
 val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
@@ -348,4 +349,73 @@ export val hallOfFameWithNothingYetStillRenders = fn() {
     val page = text(get(app.handler(d), "/hall-of-fame"))
     test.assertTrue(has(page, "No season has ended yet"))
     test.assertTrue(has(page, "Nothing to celebrate yet."))
+}
+
+val crew = fn(d:sqlite.Database) {
+    people.create(d, "ada", "Ada <i>Lovelace</i>", "ada@example.test", "g1", 0)
+    people.create(d, "bo", "Bo Peep", nil, "g1", 0)
+    people.create(d, "cy", "Cy Young", nil, "g2", 0)
+    people.create(d, "gone", "Retired Person", nil, "g1", 0)
+    people.retire(d, "gone", day)
+}
+
+@test
+export val theDirectoryListsPeopleAlphabeticallyWithNoScores = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    crew(d)
+    val h = app.handler(d)
+    val all = text(get(h, "/people"))
+    test.assertTrue(has(all, "Bo Peep") && has(all, "Cy Young"))
+    test.assertTrue(has(all, "ada@example.test"))
+    // Escaped, never raw.
+    test.assertTrue(has(all, "Ada &lt;i&gt;Lovelace&lt;/i&gt;"))
+    test.assertFalse(has(all, "<i>Lovelace"))
+    test.assertFalse(has(all, "Retired Person"))
+    test.assertFalse(has(all, " XP"))
+    test.assertFalse(has(text(get(h, "/people", {}, {guild: "g2"})), "Bo Peep"))
+    test.assertTrue(has(text(get(h, "/people", {}, {q: "cy"})), "Cy Young"))
+    test.assertFalse(has(text(get(h, "/people", {}, {q: "cy"})), "Bo Peep"))
+}
+
+@test
+export val aProfileShowsGuildHistoryAndNoScoreAndRetiredPeopleAre404 = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    crew(d)
+    people.move(d, "bo", "g2", now - day)
+    val h = app.handler(d)
+    val profile = text(get(h, "/people/bo", {id: "bo"}))
+    test.assertTrue(has(profile, "Trophy Cabinet"))
+    test.assertTrue(has(profile, "/guilds/g2"))
+    test.assertTrue(has(profile, "/guilds/g1"))
+    test.assertTrue(has(profile, "Honours appear here when this person has chosen to show them."))
+    test.assertFalse(has(profile, "Lifetime XP") || has(profile, "Season") || has(profile, "Level") || has(profile, "rank "))
+    people.setHonourVisibility(d, "bo", true, false, false, false)
+    test.assertTrue(has(text(get(h, "/people/bo", {id: "bo"})), "No honours have been recorded yet."))
+    test.assertEqual(status(get(h, "/people/gone", {id: "gone"})), 404)
+    test.assertEqual(status(get(h, "/people/nobody", {id: "nobody"})), 404)
+}
+
+@test
+export val guildPagesListTheirCurrentMembersAsLinks = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    crew(d)
+    val h = app.handler(d)
+    val hq = text(get(h, "/guilds/g1", {id: "g1"}))
+    test.assertTrue(has(hq, "Members"))
+    test.assertTrue(has(hq, "/people/ada"))
+    test.assertTrue(has(hq, "/people/bo"))
+    test.assertFalse(has(hq, "Cy Young"))
+    test.assertFalse(has(hq, "Retired Person"))
+}
+
+@test
+export val meSendsVisitorsToTheDirectory = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val r = get(app.handler(d), "/me") as {status: num, headers: map<str, str>}
+    test.assertEqual(r.status, 303)
+    test.assertEqual(r.headers["location"], "/people")
 }

@@ -106,16 +106,16 @@ Every non-trivial decision, with its rationale, is recorded in
   not-applicable aspects.
 - The opportunity engine, the completion engine, seasons, the XP ledger,
   project levels, project achievements (Zen Master, Legacy Slayer and more),
-  promotions with bonus XP, the Hall of Fame, and the
-  Game Master's Office.
+  promotions with bonus XP, the Hall of Fame, a people directory
+  with public profiles and guild member lists, and the Game Master's Office.
 - Pages: Headquarters, Activity, Guild Hall and Guild HQ, the project directory
   and character sheet, the Quest Board and Quest Detail, and the Trading Post
   with per-guild flyers.
 - A simulator for demos and tests.
 
 Not yet built: real collectors, guild and project management in the Office,
-expeditions, individual honours and the Trophy Cabinet, the spectator display,
-and the container packaging check.
+expeditions, individual honours (the Trophy Cabinet shows none yet), the
+spectator display, and the container packaging check.
 
 ## Layout
 
@@ -128,6 +128,7 @@ src/adventure/
   policy/                     version comparison and the policy file
   opportunity/                discovery, completion, quest read models
   game/                       seasons, ledger, levels, promotions, achievements, activity
+  domain/people.slug          people and guild membership
   simulator/                  the demo world and its clock
   admin/                      Game Master sessions, operations, audit log
   web/                        routes, pages, formatting, templates

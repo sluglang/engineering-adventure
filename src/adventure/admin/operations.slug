@@ -4,6 +4,7 @@ val {map, filter, reduce, contains} = import("slug.std")
 val atomic = import("adventure.persistence.atomic")
 val audit = import("adventure.admin.audit")
 val portfolio = import("adventure.domain.portfolio")
+val people = import("adventure.domain.people")
 val observation = import("adventure.intelligence.observation")
 val applicability = import("adventure.intelligence.applicability")
 val engine = import("adventure.opportunity.engine")
@@ -143,5 +144,43 @@ export val dismissQuest = fn(db:sqlite.Database, questId:str, reason:str, by:By)
     atomic.atomically(db, fn(x:sqlite.Database):nil {
         if (!engine.dismiss(x, questId, "dismissed by ${by.actor}: $reason", by.now)) { invalid("only an unverifiable quest can be dismissed") }
         audit.record(x, by.actor, "quest.dismiss", questId, {reason: reason}, by.wall)
+    })
+}
+
+// People
+
+export val addPerson = fn(db:sqlite.Database, name:str, contact:str|nil, guildId:str, by:By):people.Person {
+    atomic.atomically(db, fn(x:sqlite.Database):people.Person {
+        val made = people.create(x, "person-${secure.token(8)}", name, contact, guildId, by.now)
+        audit.record(x, by.actor, "person.add", made.id, {name: made.name, guild: guildId}, by.wall)
+        made
+    })
+}
+
+export val editPerson = fn(db:sqlite.Database, id:str, name:str, contact:str|nil, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        val updated = people.edit(x, id, name, contact)
+        audit.record(x, by.actor, "person.edit", id, {name: updated.name, hasContact: updated.contact != nil}, by.wall)
+    })
+}
+
+export val movePerson = fn(db:sqlite.Database, id:str, guildId:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        people.move(x, id, guildId, by.now)
+        audit.record(x, by.actor, "person.move", id, {guild: guildId}, by.wall)
+    })
+}
+
+export val setHonourVisibility = fn(db:sqlite.Database, id:str, profile:bool, feed:bool, hall:bool, spectator:bool, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        people.setHonourVisibility(x, id, profile, feed, hall, spectator)
+        audit.record(x, by.actor, "person.visibility", id, {profile: profile, feed: feed, hall: hall, spectator: spectator, recordedOnTheirBehalf: true}, by.wall)
+    })
+}
+
+export val retirePerson = fn(db:sqlite.Database, id:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        people.retire(x, id, by.now)
+        audit.record(x, by.actor, "person.retire", id, {}, by.wall)
     })
 }

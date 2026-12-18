@@ -1,0 +1,176 @@
+val sqlite = import("slug.db.sqlite")
+val {map} = import("slug.std")
+val atomic = import("adventure.persistence.atomic")
+val portfolio = import("adventure.domain.portfolio")
+
+/**
+ * People and guild membership. See docs/decisions/2026-12-17-people-and-public-profiles.md.
+ *
+ * A person's directory information (name, contact, guild and its history) is
+ * public from the moment they are added; a retired person is hidden everywhere.
+ * The four `show` switches control only the person's honours (brief §14.4), and
+ * all default to off. Membership is a sequence of intervals like project
+ * ownership: moving a person closes the open one and opens another. Nothing here
+ * scores, counts or ranks people.
+ */
+export type Person = {
+    id: str, name: str, contact: str|nil,
+    showProfile: bool, showFeed: bool, showHall: bool, showSpectator: bool,
+    createdAt: num, retiredAt: num|nil
+}
+
+export type Membership = {personId: str, guildId: str, from: num, to: num|nil}
+
+type Row = {
+    id: str, name: str, contact: str|nil, show_profile: num, show_feed: num, show_hall: num, show_spectator: num,
+    created_at: num, retired_at: num|nil
+}
+
+type MembershipRow = {person_id: str, guild_id: str, from_at: num, to_at: num|nil}
+
+val columns = "id, name, contact, show_profile, show_feed, show_hall, show_spectator, created_at, retired_at"
+
+val toPerson = fn(r:Row):Person {
+    {
+        id: r.id, name: r.name, contact: r.contact,
+        showProfile: r.show_profile == 1, showFeed: r.show_feed == 1, showHall: r.show_hall == 1, showSpectator: r.show_spectator == 1,
+        createdAt: r.created_at, retiredAt: r.retired_at
+    }
+}
+
+val invalid = fn(msg:str):never { throw {type: "domain", msg: msg} }
+
+val tidyName = fn(name:str):str {
+    if (len(name) == 0) { invalid("a person needs a name") }
+    if (len(name) > 80) { invalid("a name can be at most 80 characters") }
+    name
+}
+
+val tidyContact = fn(contact:str|nil):str|nil {
+    match contact {
+        nil => nil
+        c => if (len(c) == 0) { nil } else if (len(c) > 120) { invalid("a contact can be at most 120 characters") } else { c }
+    }
+}
+
+/**
+ * Adds a person to a guild at `now`.
+ */
+export val create = fn(db:sqlite.Database, id:str, name:str, contact:str|nil, guildId:str, now:num):Person {
+    val clean = tidyName(name)
+    val reach = tidyContact(contact)
+    if (portfolio.findGuild(db, guildId) == nil) { invalid("unknown guild: $guildId") }
+    atomic.atomically(db, fn(d:sqlite.Database):Person {
+        sqlite.exec(d, "INSERT INTO person (id, name, contact, created_at) VALUES (?, ?, ?, ?)", id, clean, reach, now)
+        sqlite.exec(d, "INSERT INTO person_membership (person_id, guild_id, from_at) VALUES (?, ?, ?)", id, guildId, now)
+        {id: id, name: clean, contact: reach, showProfile: false, showFeed: false, showHall: false, showSpectator: false, createdAt: now, retiredAt: nil}
+    })
+}
+
+/**
+ * A person by id, retired or not (for administration).
+ */
+export val find = fn(db:sqlite.Database, id:str):Person|nil {
+    val rows = sqlite.query(db, "SELECT $columns FROM person WHERE id = ?", id) as list<Row>
+    match rows {
+        [r, ..._] => toPerson(r)
+        _ => nil
+    }
+}
+
+/**
+ * A person by id for public pages: nil for a retired or unknown person.
+ */
+export val findPublic = fn(db:sqlite.Database, id:str):Person|nil {
+    match find(db, id) {
+        nil => nil
+        p => if (p.retiredAt == nil) { p } else { nil }
+    }
+}
+
+/**
+ * The people shown publicly, alphabetically, optionally of one guild and
+ * optionally whose name contains `query` (case-insensitive, literal).
+ */
+export val directory = fn(db:sqlite.Database, guildId:str = "", query:str = ""):list<Person> {
+    val rows = sqlite.query(db, "SELECT p.id, p.name, p.contact, p.show_profile, p.show_feed, p.show_hall, p.show_spectator, p.created_at, p.retired_at FROM person p WHERE p.retired_at IS NULL AND (? = '' OR EXISTS (SELECT 1 FROM person_membership m WHERE m.person_id = p.id AND m.to_at IS NULL AND m.guild_id = ?)) AND (? = '' OR instr(lower(p.name), lower(?)) > 0) ORDER BY lower(p.name), p.id", guildId, guildId, query, query) as list<Row>
+    rows /> map(toPerson)
+}
+
+/**
+ * Everyone, retired included, for the Game Master.
+ */
+export val everyone = fn(db:sqlite.Database):list<Person> {
+    (sqlite.query(db, "SELECT $columns FROM person ORDER BY lower(name), id") as list<Row>) /> map(toPerson)
+}
+
+/**
+ * The people currently in a guild.
+ */
+export val membersOf = fn(db:sqlite.Database, guildId:str):list<Person> { directory(db, guildId) }
+
+export val currentGuild = fn(db:sqlite.Database, personId:str):str|nil {
+    val rows = sqlite.query(db, "SELECT guild_id FROM person_membership WHERE person_id = ? AND to_at IS NULL", personId) as list<{guild_id: str}>
+    match rows {
+        [r, ..._] => r.guild_id
+        _ => nil
+    }
+}
+
+export val history = fn(db:sqlite.Database, personId:str):list<Membership> {
+    val rows = sqlite.query(db, "SELECT person_id, guild_id, from_at, to_at FROM person_membership WHERE person_id = ? ORDER BY from_at, id", personId) as list<MembershipRow>
+    rows /> map(fn(r:MembershipRow):Membership { {personId: r.person_id, guildId: r.guild_id, from: r.from_at, to: r.to_at} })
+}
+
+val active = fn(db:sqlite.Database, id:str):Person {
+    match find(db, id) {
+        nil => invalid("no such person")
+        p => if (p.retiredAt == nil) { p } else { invalid("that person has been retired") }
+    }
+}
+
+export val edit = fn(db:sqlite.Database, id:str, name:str, contact:str|nil):Person {
+    val p = active(db, id)
+    val clean = tidyName(name)
+    val reach = tidyContact(contact)
+    sqlite.exec(db, "UPDATE person SET name = ?, contact = ? WHERE id = ?", clean, reach, id)
+    p + {name: clean, contact: reach}
+}
+
+/**
+ * Moves a person to another guild at `now`, closing the open interval.
+ */
+export val move = fn(db:sqlite.Database, id:str, toGuildId:str, now:num):nil {
+    active(db, id)
+    if (portfolio.findGuild(db, toGuildId) == nil) { invalid("unknown guild: $toGuildId") }
+    if (currentGuild(db, id) == toGuildId) { invalid("that person is already in that guild") }
+    atomic.atomically(db, fn(d:sqlite.Database):nil {
+        if (sqlite.exec(d, "UPDATE person_membership SET to_at = ? WHERE person_id = ? AND to_at IS NULL AND from_at <= ?", now, id, now) != 1) {
+            invalid("the move time predates the current membership")
+        }
+        sqlite.exec(d, "INSERT INTO person_membership (person_id, guild_id, from_at) VALUES (?, ?, ?)", id, toGuildId, now)
+        nil
+    })
+}
+
+/**
+ * Sets which surfaces may show the person's honours.
+ */
+export val setHonourVisibility = fn(db:sqlite.Database, id:str, profile:bool, feed:bool, hall:bool, spectator:bool):nil {
+    active(db, id)
+    val bit = fn(b:bool):num { if (b) { 1 } else { 0 } }
+    sqlite.exec(db, "UPDATE person SET show_profile = ?, show_feed = ?, show_hall = ?, show_spectator = ? WHERE id = ?", bit(profile), bit(feed), bit(hall), bit(spectator), id)
+    nil
+}
+
+/**
+ * Retires a person: hidden everywhere, membership closed. Not erasure.
+ */
+export val retire = fn(db:sqlite.Database, id:str, now:num):nil {
+    active(db, id)
+    atomic.atomically(db, fn(d:sqlite.Database):nil {
+        sqlite.exec(d, "UPDATE person_membership SET to_at = ? WHERE person_id = ? AND to_at IS NULL", now, id)
+        sqlite.exec(d, "UPDATE person SET retired_at = ? WHERE id = ?", now, id)
+        nil
+    })
+}

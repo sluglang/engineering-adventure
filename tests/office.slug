@@ -10,6 +10,7 @@ val app = import("adventure.web.app")
 val access = import("adventure.admin.access")
 val promo = import("adventure.game.promotion")
 val seasons = import("adventure.game.season")
+val people = import("adventure.domain.people")
 
 val key = "0123456789abcdef0123456789abcdef"
 val settings:access.Settings = {key: key, secureCookie: false, failDelayMs: 0}
@@ -110,7 +111,7 @@ export val everyAdministrationPageRenders = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val e = enter(d)
-    ["/admin", "/admin/promotions", "/admin/seasons", "/admin/applicability", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
+    ["/admin", "/admin/promotions", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
         test.assertEqual(send(e.handle, "GET", path, e.cookie).status, 200)
         nil
     })
@@ -176,4 +177,37 @@ export val declarationsDismissalsAndSeasonClosingWork = fn() {
     test.assertTrue(seasons.list(d)[0].closed)
     test.assertEqual(post(e, "/admin/ledger/adjust", "entry=999&xp=-1&reason=x").status, 400)
     test.assertEqual(post(e, "/admin/ledger/adjust", "entry=abc&xp=-1&reason=x").status, 400)
+}
+
+@test
+export val peopleAreAddedMovedChosenAndRetiredThroughTheOffice = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    p.createGuild(d, "g2", "Claims", 0)
+    val e = enter(d)
+    test.assertEqual(post(e, "/admin/people", "name=Ada+%3Cb%3ELovelace&contact=ada%40example.test&guild=g1").status, 303)
+    val everyone = people.everyone(d)
+    test.assertEqual(len(everyone), 1)
+    test.assertEqual(everyone[0].name, "Ada <b>Lovelace")
+    test.assertEqual(people.currentGuild(d, everyone[0].id), "g1")
+    val id = everyone[0].id
+    // The page escapes what was typed.
+    val page = send(e.handle, "GET", "/admin/people", e.cookie).body
+    test.assertTrue(has(page, "Ada &lt;b&gt;Lovelace"))
+    test.assertFalse(has(page, "<b>Lovelace"))
+    test.assertEqual(post(e, "/admin/people/move", "id=$id&guild=g2").status, 303)
+    test.assertEqual(people.currentGuild(d, id), "g2")
+    test.assertEqual(post(e, "/admin/people/move", "id=$id&guild=g2").status, 400)
+    test.assertEqual(post(e, "/admin/people/edit", "id=$id&name=Ada+L&contact=").status, 303)
+    test.assertEqual((people.find(d, id) as people.Person).contact, nil)
+    test.assertEqual(post(e, "/admin/people/visibility", "id=$id&profile=1&hall=1").status, 303)
+    val chosen = people.find(d, id) as people.Person
+    test.assertTrue(chosen.showProfile && chosen.showHall)
+    test.assertFalse(chosen.showFeed || chosen.showSpectator)
+    test.assertEqual(post(e, "/admin/people/retire", "id=$id").status, 303)
+    test.assertEqual(post(e, "/admin/people/edit", "id=$id&name=Again&contact=").status, 400)
+    test.assertEqual(post(e, "/admin/people", "name=&contact=&guild=g1").status, 400)
+    test.assertEqual(post(e, "/admin/people", "name=Z&contact=&guild=nope").status, 400)
+    val audit = send(e.handle, "GET", "/admin/audit", e.cookie).body
+    test.assertTrue(has(audit, "person.add") && has(audit, "person.move") && has(audit, "person.visibility") && has(audit, "person.retire"))
 }
