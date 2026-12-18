@@ -123,12 +123,11 @@ spectator display, and the container packaging check.
 src/main.slug                 entrypoint
 src/adventure/
   persistence/                database, migrations (append only), atomic units
-  domain/                     guilds, projects, ownership
+  domain/                     guilds, projects, ownership, people and membership
   intelligence/               observations, collection, state, applicability
   policy/                     version comparison and the policy file
   opportunity/                discovery, completion, quest read models
   game/                       seasons, ledger, levels, promotions, achievements, activity
-  domain/people.slug          people and guild membership
   simulator/                  the demo world and its clock
   admin/                      Game Master sessions, operations, audit log
   web/                        routes, pages, formatting, templates
