@@ -1,7 +1,7 @@
 <ul class="feed">
 {{#entries}}
   <li class="feed-item">
-    <span class="xp-badge{{^paid}} none{{/paid}}">{{#paid}}+{{xp}} XP{{/paid}}{{^paid}}No new XP{{/paid}}</span>
+    <span class="xp-badge{{^paid}} none{{/paid}}">{{#achievement}}Achievement{{/achievement}}{{^achievement}}{{#paid}}+{{xp}} XP{{/paid}}{{^paid}}No new XP{{/paid}}{{/achievement}}</span>
     <div>
       <p><a href="/projects/{{projectHref}}">{{projectName}}</a> {{headline}}</p>
       <p class="body-sm muted">{{#guildName}}<a href="/guilds/{{guildHref}}">{{guildName}}</a> · {{/guildName}}<time>{{when}}</time> · {{ago}}{{^paid}} · already earned earlier{{/paid}}</p>

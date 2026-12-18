@@ -57,6 +57,10 @@ failures before changing the environment.
     deterministic, writes through the normal ingestion calls, demo mode only).
   - `src/adventure/game/promotion.slug`: promotions (data), eligibility, single
     best offer, half-up bonus; `completion.slug` records promo XP on the ledger.
+  - `src/adventure/game/achievement.slug`: project achievements (append-only
+    awards and lapses, repeatable; Zen Master needs a steady period, derived
+    from quest and observation history); evaluated at the end of
+    `completion.cycle`. Settings are `[achievements]` and `[legacy]` in the policy.
   - `src/adventure/game/level.slug`: project level from lifetime XP and the
     `[levels]` ladder in the policy file (display only).
   - `src/adventure/game/activity.slug`: activity feed (guild at event time).
@@ -118,6 +122,9 @@ Findings from the Milestone 1 probe:
   `any|nil`, and a `map<str, any>` cannot hold nil values.
 - Catch expected errors with `defer onerror(e)` returning from a helper; `e`
   is a map with `type` and `msg`.
+- Annotate a `reduce` accumulator with a named type: an inline record type in
+  the callback fails with "expected {..}, got {..} (generic A was inferred as ...)".
+  Chain then index needs a `val` first: `xs /> filter(f)[0]` does not parse as intended.
 - Doc blocks (`/** */`) are top level only (use `//` inside functions), need a `*`
   at the start of every non-empty line, and the one-line form does not compile.
 - Notes for the Slug team: `docs/Slug developer experience.md`.

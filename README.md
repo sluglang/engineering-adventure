@@ -105,7 +105,8 @@ Every non-trivial decision, with its rationale, is recorded in
 - Observations, collection runs, derived state and Game Master-declared
   not-applicable aspects.
 - The opportunity engine, the completion engine, seasons, the XP ledger,
-  project levels, promotions with bonus XP, and the
+  project levels, project achievements (Zen Master, Legacy Slayer and more),
+  promotions with bonus XP, and the
   Game Master's Office.
 - Pages: Headquarters, Activity, Guild Hall and Guild HQ, the project directory
   and character sheet, the Quest Board and Quest Detail, and the Trading Post
@@ -126,7 +127,7 @@ src/adventure/
   intelligence/               observations, collection, state, applicability
   policy/                     version comparison and the policy file
   opportunity/                discovery, completion, quest read models
-  game/                       seasons, ledger, levels, promotions, activity
+  game/                       seasons, ledger, levels, promotions, achievements, activity
   simulator/                  the demo world and its clock
   admin/                      Game Master sessions, operations, audit log
   web/                        routes, pages, formatting, templates

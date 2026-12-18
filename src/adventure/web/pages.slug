@@ -14,6 +14,7 @@ val board = import("adventure.opportunity.board")
 val season = import("adventure.game.season")
 val ledger = import("adventure.game.ledger")
 val activity = import("adventure.game.activity")
+val achievement = import("adventure.game.achievement")
 val level = import("adventure.game.level")
 val promotion = import("adventure.game.promotion")
 
@@ -101,15 +102,37 @@ val headline = fn(e:activity.Entry):str {
     else { "resolved ${e.size} finding ${e.subject}" }
 }
 
-val feed = fn(ctx:Ctx, entries:list<activity.Entry>):str {
-    view.fragment("activity-list", {entries: entries /> map(fn(e:activity.Entry):any {
-        {
-            xp: e.xp, paid: e.xp > 0, projectName: e.projectName, projectHref: format.segment(e.projectId),
-            headline: headline(e), guildName: e.guildName, guildHref: format.segment(e.guildId ?? ""),
-            when: format.date(e.occurredAt), ago: format.ago(ctx.now, e.occurredAt)
-        }
-    })})
+type FeedItem = {at: num, data: any}
+
+val accomplishment = fn(ctx:Ctx, e:activity.Entry):FeedItem {
+    {at: e.occurredAt, data: {
+        achievement: false, xp: e.xp, paid: e.xp > 0, projectName: e.projectName, projectHref: format.segment(e.projectId),
+        headline: headline(e), guildName: e.guildName, guildHref: format.segment(e.guildId ?? ""),
+        when: format.date(e.occurredAt), ago: format.ago(ctx.now, e.occurredAt)
+    }}
 }
+
+val achievementItem = fn(ctx:Ctx, a:achievement.Award):FeedItem {
+    val title:str = match achievement.definitionOf(a.achievement) { nil => a.achievement; d => d.title }
+    val projectName:str = match portfolio.findProject(ctx.db, a.projectId) { nil => a.projectId; p => p.name }
+    val guildName:str = match portfolio.findGuild(ctx.db, a.guildId) { nil => a.guildId; g => g.name }
+    {at: a.awardedAt, data: {
+        achievement: true, xp: 0, paid: true, projectName: projectName, projectHref: format.segment(a.projectId),
+        headline: "earned the $title achievement", guildName: guildName, guildHref: format.segment(a.guildId),
+        when: format.date(a.awardedAt), ago: format.ago(ctx.now, a.awardedAt)
+    }}
+}
+
+/**
+ * Accomplishments and achievements, newest first, at most `limit` of them.
+ */
+val feedItems = fn(ctx:Ctx, entries:list<activity.Entry>, awards:list<achievement.Award>, limit:num):list<any> {
+    val all = (entries /> map(fn(e:activity.Entry):FeedItem { accomplishment(ctx, e) })) + (awards /> map(fn(a:achievement.Award):FeedItem { achievementItem(ctx, a) }))
+    val newest = std.sort(all, fn(a:FeedItem, b:FeedItem):bool { a.at > b.at })
+    take(newest, limit) /> map(fn(i:FeedItem):any { i.data })
+}
+
+val feed = fn(items:list<any>):str { view.fragment("activity-list", {entries: items}) }
 
 // Guilds and seasons
 
@@ -155,7 +178,7 @@ val parameter = fn(query:map<str, str>, name:str):str { query[name] ?? "" }
 export val home = fn(ctx:Ctx):str {
     val potential = engine.potentialTotal(ctx.db)
     val featured = board.list(ctx.db, openStatuses)
-    val recent = activity.recent(ctx.db, 6)
+    val recent = feedItems(ctx, activity.recent(ctx.db, 6), achievement.recent(ctx.db, 6), 6)
     val running = promotion.activeAt(promotion.all(ctx.db), ctx.now)
     val ranked = standings(ctx)
     val projectTotal = ranked /> reduce(0, fn(a:num, r:Standing):num { a + r.projects })
@@ -170,13 +193,13 @@ export val home = fn(ctx:Ctx):str {
         hasFeatured: len(featured) > 0, featured: questList(ctx, take(featured, 5)),
         hasStandings: len(ranked) > 0,
         standings: ranked /> map(fn(r:Standing):any { {name: r.guild.name, href: format.segment(r.guild.id), seasonXp: r.seasonXp} }),
-        hasRecent: len(recent) > 0, recent: feed(ctx, recent)
+        hasRecent: len(recent) > 0, recent: feed(recent)
     })
 }
 
 export val activityPage = fn(ctx:Ctx):str {
-    val entries = activity.recent(ctx.db, 50)
-    view.page("activity", "Activity", ctx.dataMode, "activity", {hasEntries: len(entries) > 0, feed: feed(ctx, entries)})
+    val entries = feedItems(ctx, activity.recent(ctx.db, 50), achievement.recent(ctx.db, 50), 50)
+    view.page("activity", "Activity", ctx.dataMode, "activity", {hasEntries: len(entries) > 0, feed: feed(entries)})
 }
 
 export val guilds = fn(ctx:Ctx):str {
@@ -204,7 +227,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
     val mineQuests:num = match mine { nil => 0; m => m.quests }
     val rank = len(ranked /> filter(fn(r:Standing):bool { r.seasonXp > mineXp }))
     val quests = board.list(ctx.db, openStatuses, g.id)
-    val recent = activity.forGuild(ctx.db, g.id, 8)
+    val recent = feedItems(ctx, activity.forGuild(ctx.db, g.id, 8), achievement.forGuild(ctx.db, g.id, 8), 8)
     val owned = portfolio.projectsOf(ctx.db, g.id)
     view.page("guilds", g.name, ctx.dataMode, "guild", {
         name: g.name, motto: g.motto, description: g.description, seasonName: seasonName(ctx),
@@ -216,7 +239,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
         projects: owned /> map(fn(p:portfolio.Project):any {
             {name: p.name, href: format.segment(p.id), lifetimeXp: ledger.lifetimeXp(ctx.db, p.id), levelTitle: level.standingFor(ctx.policy.levels, ledger.lifetimeXp(ctx.db, p.id)).level.title}
         }),
-        hasRecent: len(recent) > 0, recent: feed(ctx, recent)
+        hasRecent: len(recent) > 0, recent: feed(recent)
     })
 }
 
@@ -304,7 +327,19 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
         }
     }
     val quests = board.list(ctx.db, openStatuses) /> filter(fn(l:board.Listing):bool { l.quest.projectId == p.id })
-    val recent = activity.forProject(ctx.db, p.id, 8)
+    val awards = achievement.forProject(ctx.db, p.id)
+    val recent = feedItems(ctx, activity.forProject(ctx.db, p.id, 8), awards, 8)
+    val tallies = achievement.tallies(awards) /> map(fn(t:achievement.Tally):any {
+        {
+            title: t.definition.title, description: t.definition.description, times: if (t.times == 1) { "earned once" } else { "earned ${t.times} times" },
+            heldNow: t.heldNow,
+            awards: t.awards /> map(fn(a:achievement.Award):any {
+                val guildName:str = match portfolio.findGuild(ctx.db, a.guildId) { nil => a.guildId; g => g.name }
+                val ended:str = match a.lapsedAt { nil => ""; at => ", ended ${format.date(at)}" }
+                {line: "${format.date(a.awardedAt)} for $guildName$ended"}
+            })
+        }
+    })
     val history = portfolio.ownershipHistory(ctx.db, p.id)
     view.page("projects", p.name, ctx.dataMode, "project", {
         name: p.name, description: p.description, guildName: ownerName, guildHref: ownerHref,
@@ -318,7 +353,8 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
         deps: deps /> map(fn(d:evidence.Dep):any {
             {name: d.name, version: d.version, target: ctx.policy.dependencyTargets[d.name] ?? "none", standing: depStanding(ctx, d)}
         }),
-        hasRecent: len(recent) > 0, recent: feed(ctx, recent),
+        hasAchievements: len(tallies) > 0, achievements: tallies,
+        hasRecent: len(recent) > 0, recent: feed(recent),
         owners: history /> map(fn(o:portfolio.Ownership):any {
             val name:str = match portfolio.findGuild(ctx.db, o.guildId) { nil => o.guildId; g => g.name }
             val span:str = match o.to { nil => "since ${format.date(o.from)}"; t => "${format.date(o.from)} to ${format.date(t)}" }

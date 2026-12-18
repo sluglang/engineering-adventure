@@ -10,6 +10,15 @@
         <div class="card stat"><span class="eyebrow muted">{{seasonName}} XP</span><span class="num-lg">{{seasonXp}} XP</span></div>
         <div class="card stat"><span class="eyebrow muted">Unclaimed Treasure</span><span class="num-lg">{{potentialXp}} XP</span><span class="body-sm muted">across {{questsLine}}</span>{{#bonusXp}}<span class="body-sm deal"><a href="/trading-post">+{{bonusXp}} XP bonus</a> from promotions</span>{{/bonusXp}}</div>
       </section>
+      <section class="card" aria-labelledby="ach-title">
+        <h2 id="ach-title" class="headline-sm">Achievements</h2>
+        {{#hasAchievements}}
+        <ul class="plain achievements">
+          {{#achievements}}<li><div><strong>{{title}}</strong> {{#heldNow}}<span class="pill good">Held now</span>{{/heldNow}}<p class="body-sm muted">{{description}}</p></div><div class="body-sm muted">{{times}}{{#awards}}<br>{{line}}{{/awards}}</div></li>{{/achievements}}
+        </ul>
+        {{/hasAchievements}}
+        {{^hasAchievements}}<p class="muted">No achievements yet. They are earned, never bought, and a project keeps them.</p>{{/hasAchievements}}
+      </section>
       <div class="grid-2">
         <section class="card" aria-labelledby="quests-title">
           <h2 id="quests-title" class="headline-sm">Quests</h2>

@@ -191,6 +191,13 @@ an application cannot safely keep user passwords and we used one shared high
 entropy key instead. `slug.time` has no calendar conversion either, so formatting
 and parsing dates meant writing the civil-date arithmetic by hand.
 
+### 22. Inline record types in a generic callback fail to unify
+`xs /> reduce(init, fn(acc:{ok: bool, last: num}, o:T):{ok: bool, last: num} {..})`
+is rejected with "expected {last: num, ok: bool}, got {last: num, ok: bool}
+(generic A was inferred as {last: num, ok: bool})". The two types print
+identically. Declaring `type Chain = {ok: bool, last: num}` and using the name
+works. The message gives no hint that the anonymous form is the problem.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

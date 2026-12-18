@@ -293,3 +293,16 @@ export val aCompletedQuestShowsThePromotionItPaid = fn() {
     test.assertTrue(has(body, "15 base + 15 bonus"))
     test.assertTrue(has(text(get(app.handler(d), "/activity")), "+30 XP"))
 }
+
+@test
+export val achievementsAppearOnTheCharacterSheetAndInTheFeed = fn() {
+    val d = world(now)
+    defer { sqlite.close(d) }
+    val h = app.handler(d)
+    val sheet = text(get(h, "/projects/p1", {id: "p1"}))
+    test.assertTrue(has(sheet, "Achievements"))
+    test.assertTrue(has(sheet, "First Steps"))
+    test.assertTrue(has(sheet, "earned once"))
+    test.assertTrue(has(text(get(h, "/activity")), "earned the First Steps achievement"))
+    test.assertTrue(has(text(get(h, "/")), "earned the First Steps achievement"))
+}
