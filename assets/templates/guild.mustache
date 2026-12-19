@@ -2,6 +2,7 @@
       <section class="card" aria-labelledby="page-title">
         <span class="eyebrow accent">Guild HQ</span>
         <h1 id="page-title" class="headline-lg">{{name}}</h1>
+        {{#retired}}<p><span class="pill neutral">Retired</span> <span class="muted">This guild is no longer active. Its history is kept.</span></p>{{/retired}}
         {{#motto}}<p class="muted"><em>{{motto}}</em></p>{{/motto}}
         {{#description}}<p class="muted">{{description}}</p>{{/description}}
       </section>

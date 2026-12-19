@@ -74,7 +74,8 @@ val notices:map<str, str> = {
     "season": "Season created.", "closed": "Season closed.",
     "declared": "Declared not applicable.", "cleared": "Declaration cleared.",
     "adjusted": "Correction recorded.", "dismissed": "Quest dismissed.",
-    "launched": "Expedition published.", "stood-down": "Expedition cancelled.",
+    "launched": "Expedition published.", "guild-added": "Guild added.", "guild-saved": "Guild saved.", "guild-retired": "Guild retired.", "guild-reinstated": "Guild reinstated.",
+    "project-added": "Project added.", "project-saved": "Project saved.", "project-retired": "Project retired; its open quests were withdrawn.", "project-reinstated": "Project reinstated.", "transferred": "Project transferred.", "stood-down": "Expedition cancelled.",
     "added": "Person added.", "edited": "Person updated.", "moved": "Person moved.",
     "visibility": "Choices saved.", "retired": "Person retired."
 }
@@ -83,6 +84,7 @@ val sections:list<{key: str, href: str, label: str, note: str}> = [
     {key: "home", href: "/admin", label: "Office", note: ""},
     {key: "promotions", href: "/admin/promotions", label: "Promotions", note: "Publish and cancel Trading Post deals, with a preview"},
     {key: "expeditions", href: "/admin/expeditions", label: "Expeditions", note: "Launch and cancel campaigns, with a preview"},
+    {key: "portfolio", href: "/admin/portfolio", label: "Guilds and projects", note: "Add, edit, transfer and retire guilds and projects"},
     {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
     {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
     {key: "people", href: "/admin/people", label: "People", note: "Add people, move them between guilds, record their honour choices"},
@@ -261,6 +263,37 @@ val expeditionsPage = fn(office:Office, visit:Visit, form:map<str, str>, preview
     render(office, visit, "expeditions", "Expeditions", "admin-expeditions", {
         form: expeditionFormValues(visit.ctx, form), preview: shown, hasExpeditions: len(rows) > 0, expeditions: rows
     }, notice, error)
+}
+
+val portfolioPage = fn(office:Office, visit:Visit, transfer:any, notice:str, error:str):http.Answer {
+    val db = office.db
+    val allGuilds = portfolio.listGuilds(db, true)
+    val live = portfolio.listGuilds(db)
+    val options:list<any> = live /> map(fn(g:portfolio.Guild):any { {value: g.id, label: g.name} })
+    val guildRows:list<any> = allGuilds /> map(fn(g:portfolio.Guild):any {
+        {
+            id: g.id, name: g.name, motto: g.motto ?? "", description: g.description ?? "", retired: g.retiredAt != nil, csrf: visit.session.csrf,
+            projectLine: format.count(len(portfolio.projectsOf(db, g.id)), "project"), memberLine: format.count(len(people.membersOf(db, g.id)), "member")
+        }
+    })
+    val projectIds = sqlite.query(db, "SELECT id FROM project ORDER BY name") as list<{id: str}>
+    val projectRows:list<any> = projectIds /> map(fn(r:{id: str}):any {
+        val p = portfolio.findProject(db, r.id) as portfolio.Project
+        val owner = portfolio.currentOwner(db, p.id) ?? ""
+        {
+            id: p.id, name: p.name, description: p.description ?? "", retired: p.retiredAt != nil, csrf: visit.session.csrf,
+            guildName: match portfolio.findGuild(db, owner) { nil => ""; g => g.name }, today: format.day(visit.ctx.now),
+            guildOptions: live /> filter(fn(g:portfolio.Guild):bool { g.id != owner }) /> map(fn(g:portfolio.Guild):any { {value: g.id, label: g.name} })
+        }
+    })
+    render(office, visit, "portfolio", "Guilds and projects", "admin-portfolio", {
+        guilds: guildRows, projects: projectRows, guildOptions: options, transfer: transfer
+    }, notice, error)
+}
+
+val optional = fn(form:map<str, str>, name:str):str|nil {
+    val t = field(form, name)
+    if (t == "") { nil } else { t }
 }
 
 val seasonsPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
@@ -453,6 +486,57 @@ export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:st
         ["POST", "/admin/expeditions/cancel", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
             val refusal = refusalOf(fn() { ops.cancelExpedition(db, form["id"] ?? "", byOf(visit)) })
             finish(visit, refusal, "/admin/expeditions", "stood-down", fn(m:str):http.Answer { expeditionsPage(office, visit, {}, nil, "", m) })
+        })],
+        ["GET", "/admin/portfolio", signedInPage(office, fn(o:Office, v:Visit, n:str, e:str):http.Answer { portfolioPage(o, v, false, n, e) })],
+        ["POST", "/admin/portfolio/guild", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.addGuild(db, field(form, "name"), optional(form, "description"), optional(form, "motto"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "guild-added", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/guild/edit", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.editGuild(db, field(form, "id"), field(form, "name"), optional(form, "description"), optional(form, "motto"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "guild-saved", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/guild/retire", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.retireGuild(db, field(form, "id"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "guild-retired", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/guild/reinstate", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.reinstateGuild(db, field(form, "id"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "guild-reinstated", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/project", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.addProject(db, field(form, "name"), optional(form, "description"), field(form, "guild"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "project-added", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/project/edit", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.editProject(db, field(form, "id"), field(form, "name"), optional(form, "description"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "project-saved", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/project/transfer", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val again = fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) }
+            var at:num = 0
+            val dated = refusalOf(fn() { at = dayField(form, "at") })
+            if (dated != "") { return again(dated) }
+            if (form["step"] == "confirm") {
+                val refusal = refusalOf(fn() { ops.transferProject(db, field(form, "id"), field(form, "guild"), at, byOf(visit)) })
+                return finish(visit, refusal, "/admin/portfolio", "transferred", again)
+            }
+            var preview:ops.TransferPreview|nil = nil
+            val refusal = refusalOf(fn() { preview = ops.previewTransfer(db, field(form, "id"), field(form, "guild"), at) })
+            if (refusal != "") { return again(refusal) }
+            val pv = preview as ops.TransferPreview
+            portfolioPage(office, visit, {
+                id: field(form, "id"), guild: field(form, "guild"), at: field(form, "at"), csrf: visit.session.csrf,
+                projectName: pv.projectName, from: pv.from, to: pv.to, lifetimeXp: pv.lifetimeXp, achievements: pv.achievements, openQuests: pv.openQuests
+            }, "", "")
+        })],
+        ["POST", "/admin/portfolio/project/retire", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.retireProject(db, field(form, "id"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "project-retired", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
+        })],
+        ["POST", "/admin/portfolio/project/reinstate", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.reinstateProject(db, field(form, "id"), byOf(visit)) })
+            finish(visit, refusal, "/admin/portfolio", "project-reinstated", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
         })],
         ["GET", "/admin/seasons", signedInPage(office, seasonsPage)],
         ["POST", "/admin/seasons", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {

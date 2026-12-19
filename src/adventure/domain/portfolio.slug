@@ -1,6 +1,7 @@
 val sqlite = import("slug.db.sqlite")
 val atomic = import("adventure.persistence.atomic")
-val {map} = import("slug.std")
+val string = import("slug.string")
+val {map, filter} = import("slug.std")
 
 /**
  * Guilds, projects and historically traceable project ownership.
@@ -10,39 +11,42 @@ val {map} = import("slug.std")
  * guild: ownership is a sequence of intervals [from_at, to_at), the open one
  * (to_at = nil) being the current owner.
  */
-export type Guild = {id: str, name: str, description: str|nil, motto: str|nil, createdAt: num}
-export type Project = {id: str, name: str, description: str|nil, createdAt: num}
+export type Guild = {id: str, name: str, description: str|nil, motto: str|nil, createdAt: num, retiredAt: num|nil}
+export type Project = {id: str, name: str, description: str|nil, createdAt: num, retiredAt: num|nil}
 export type Ownership = {projectId: str, guildId: str, from: num, to: num|nil}
 
-type GuildRow = {id: str, name: str, description: str|nil, motto: str|nil, created_at: num}
-type ProjectRow = {id: str, name: str, description: str|nil, created_at: num}
+type GuildRow = {id: str, name: str, description: str|nil, motto: str|nil, created_at: num, retired_at: num|nil}
+type ProjectRow = {id: str, name: str, description: str|nil, created_at: num, retired_at: num|nil}
 type OwnershipRow = {project_id: str, guild_id: str, from_at: num, to_at: num|nil}
 
+val guildColumns = "id, name, description, motto, created_at, retired_at"
+val projectColumns = "id, name, description, created_at, retired_at"
+
 val toGuild = fn(r:GuildRow):Guild {
-    {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at}
+    {id: r.id, name: r.name, description: r.description, motto: r.motto, createdAt: r.created_at, retiredAt: r.retired_at}
 }
 
 val toProject = fn(r:ProjectRow):Project {
-    {id: r.id, name: r.name, description: r.description, createdAt: r.created_at}
+    {id: r.id, name: r.name, description: r.description, createdAt: r.created_at, retiredAt: r.retired_at}
 }
 
 val domainError = fn(msg:str):never { throw {type: "domain", msg: msg} }
 
 export val createGuild = fn(db:sqlite.Database, id:str, name:str, now:num, description:str|nil = nil, motto:str|nil = nil):Guild {
     sqlite.exec(db, "INSERT INTO guild (id, name, description, motto, created_at) VALUES (?, ?, ?, ?, ?)", id, name, description, motto, now)
-    {id: id, name: name, description: description, motto: motto, createdAt: now}
+    {id: id, name: name, description: description, motto: motto, createdAt: now, retiredAt: nil}
 }
 
 export val findGuild = fn(db:sqlite.Database, id:str):Guild|nil {
-    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild WHERE id = ?", id) as list<GuildRow>
+    val rows = sqlite.query(db, "SELECT $guildColumns FROM guild WHERE id = ?", id) as list<GuildRow>
     match rows {
         [r, ..._] => toGuild(r)
         _ => nil
     }
 }
 
-export val listGuilds = fn(db:sqlite.Database):list<Guild> {
-    val rows = sqlite.query(db, "SELECT id, name, description, motto, created_at FROM guild ORDER BY name") as list<GuildRow>
+export val listGuilds = fn(db:sqlite.Database, includeRetired:bool = false):list<Guild> {
+    val rows = sqlite.query(db, "SELECT $guildColumns FROM guild ${if (includeRetired) { "" } else { "WHERE retired_at IS NULL" }} ORDER BY name") as list<GuildRow>
     rows /> map(toGuild)
 }
 
@@ -50,16 +54,18 @@ export val listGuilds = fn(db:sqlite.Database):list<Guild> {
  * Creates a project owned by `guildId` from `now`, atomically.
  */
 export val createProject = fn(db:sqlite.Database, id:str, name:str, guildId:str, now:num, description:str|nil = nil):Project {
-    if (findGuild(db, guildId) == nil) { domainError("unknown guild: $guildId") }
+    val owner = findGuild(db, guildId)
+    if (owner == nil) { domainError("unknown guild: $guildId") }
+    if ((owner as Guild).retiredAt != nil) { domainError("guild $guildId is retired") }
     atomic.atomically(db, fn(d:sqlite.Database):Project {
         sqlite.exec(d, "INSERT INTO project (id, name, description, created_at) VALUES (?, ?, ?, ?)", id, name, description, now)
         sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES (?, ?, ?)", id, guildId, now)
-        {id: id, name: name, description: description, createdAt: now}
+        {id: id, name: name, description: description, createdAt: now, retiredAt: nil}
     })
 }
 
 export val findProject = fn(db:sqlite.Database, id:str):Project|nil {
-    val rows = sqlite.query(db, "SELECT id, name, description, created_at FROM project WHERE id = ?", id) as list<ProjectRow>
+    val rows = sqlite.query(db, "SELECT $projectColumns FROM project WHERE id = ?", id) as list<ProjectRow>
     match rows {
         [r, ..._] => toProject(r)
         _ => nil
@@ -100,11 +106,24 @@ export val ownershipHistory = fn(db:sqlite.Database, projectId:str):list<Ownersh
 }
 
 /**
- * Projects the guild owns now, by name.
+ * Live projects the guild owns now, by name (retired ones only on request).
  */
-export val projectsOf = fn(db:sqlite.Database, guildId:str):list<Project> {
-    val rows = sqlite.query(db, "SELECT p.id, p.name, p.description, p.created_at FROM project p JOIN project_ownership o ON o.project_id = p.id WHERE o.guild_id = ? AND o.to_at IS NULL ORDER BY p.name", guildId) as list<ProjectRow>
+export val projectsOf = fn(db:sqlite.Database, guildId:str, includeRetired:bool = false):list<Project> {
+    val rows = sqlite.query(db, "SELECT p.id, p.name, p.description, p.created_at, p.retired_at FROM project p JOIN project_ownership o ON o.project_id = p.id WHERE o.guild_id = ? AND o.to_at IS NULL ${if (includeRetired) { "" } else { "AND p.retired_at IS NULL" }} ORDER BY p.name", guildId) as list<ProjectRow>
     rows /> map(toProject)
+}
+
+/**
+ * The earliest time after `at` at which XP or an achievement was recorded for
+ * the project, or nil. A transfer cannot be dated before this, because past
+ * attribution is never rewritten.
+ */
+export val recordedAfter = fn(db:sqlite.Database, projectId:str, at:num):num|nil {
+    val rows = sqlite.query(db, "SELECT MIN(t) AS t FROM (SELECT occurred_at AS t FROM xp_ledger WHERE project_id = ? AND occurred_at > ? UNION ALL SELECT awarded_at AS t FROM achievement_award WHERE project_id = ? AND awarded_at > ?)", projectId, at, projectId, at) as list<{t: num|nil}>
+    match rows {
+        [r, ..._] => r.t
+        _ => nil
+    }
 }
 
 /**
@@ -118,10 +137,122 @@ export val transferProject = fn(db:sqlite.Database, projectId:str, toGuildId:str
     if (owner == nil) { domainError("unknown project: $projectId") }
     if (findGuild(db, toGuildId) == nil) { domainError("unknown guild: $toGuildId") }
     if (owner == toGuildId) { domainError("project $projectId is already owned by $toGuildId") }
+    if ((findGuild(db, toGuildId) as Guild).retiredAt != nil) { domainError("guild $toGuildId is retired") }
+    val later = recordedAfter(db, projectId, now)
+    if (later != nil) { domainError("project $projectId has XP or achievements recorded after ${later as num}, so it cannot be transferred from an earlier time") }
     atomic.atomically(db, fn(d:sqlite.Database):Ownership {
         val closed = sqlite.exec(d, "UPDATE project_ownership SET to_at = ? WHERE project_id = ? AND to_at IS NULL AND from_at <= ?", now, projectId, now)
         if (closed != 1) { domainError("transfer time $now predates the current ownership of $projectId") }
         sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES (?, ?, ?)", projectId, toGuildId, now)
         {projectId: projectId, guildId: toGuildId, from: now, to: nil}
     })
+}
+
+/**
+ * Lowercase letters and digits joined by hyphens: the identity for a new guild
+ * or project, so links stay readable. Empty when the name has none.
+ */
+export val slugify = fn(name:str):str {
+    val kept = string.chars(string.lower(name)) /> map(fn(c:str):str { if ((c >= "a" && c <= "z") || (c >= "0" && c <= "9")) { c } else { "-" } })
+    string.split(string.join(kept, ""), "-") /> filter(fn(part:str):bool { part != "" }) /> string.join("-")
+}
+
+val nameTaken = fn(db:sqlite.Database, table:str, name:str, exceptId:str):bool {
+    val rows = sqlite.query(db, "SELECT 1 AS present FROM $table WHERE lower(name) = lower(?) AND id != ?", name, exceptId) as list<{present: num}>
+    len(rows) > 0
+}
+
+val freeId = fn(db:sqlite.Database, table:str, base:str):str {
+    val taken = fn(id:str):bool { len(sqlite.query(db, "SELECT 1 AS present FROM $table WHERE id = ?", id) as list<{present: num}>) > 0 }
+    val attempt = fn(n:num):str { if (n == 1) { base } else { "$base-$n" } }
+    val find = fn(n:num):str { if (taken(attempt(n))) { recur(n + 1) } else { attempt(n) } }
+    find(1)
+}
+
+val clean = fn(text:str|nil):str|nil {
+    if (text == nil) { return nil }
+    val t = string.trim(text as str)
+    if (t == "") { nil } else { t }
+}
+
+/**
+ * Creates a guild whose identity is made from its name.
+ */
+export val addGuild = fn(db:sqlite.Database, name:str, description:str|nil, motto:str|nil, now:num):Guild {
+    val n = string.trim(name)
+    val id = slugify(n)
+    if (id == "") { domainError("a guild name needs letters or digits") }
+    if (nameTaken(db, "guild", n, "")) { domainError("a guild named $n exists") }
+    createGuild(db, freeId(db, "guild", id), n, now, clean(description), clean(motto))
+}
+
+/**
+ * Creates a project whose identity is made from its name, owned by `guildId`.
+ */
+export val addProject = fn(db:sqlite.Database, name:str, description:str|nil, guildId:str, now:num):Project {
+    val n = string.trim(name)
+    val id = slugify(n)
+    if (id == "") { domainError("a project name needs letters or digits") }
+    createProject(db, freeId(db, "project", id), n, guildId, now, clean(description))
+}
+
+export val editGuild = fn(db:sqlite.Database, id:str, name:str, description:str|nil, motto:str|nil):Guild {
+    val n = string.trim(name)
+    if (findGuild(db, id) == nil) { domainError("unknown guild: $id") }
+    if (n == "") { domainError("a guild needs a name") }
+    if (nameTaken(db, "guild", n, id)) { domainError("a guild named $n exists") }
+    sqlite.exec(db, "UPDATE guild SET name = ?, description = ?, motto = ? WHERE id = ?", n, clean(description), clean(motto), id)
+    findGuild(db, id) as Guild
+}
+
+export val editProject = fn(db:sqlite.Database, id:str, name:str, description:str|nil):Project {
+    val n = string.trim(name)
+    if (findProject(db, id) == nil) { domainError("unknown project: $id") }
+    if (n == "") { domainError("a project needs a name") }
+    sqlite.exec(db, "UPDATE project SET name = ?, description = ? WHERE id = ?", n, clean(description), id)
+    findProject(db, id) as Project
+}
+
+/**
+ * Live projects a guild owns now.
+ */
+val liveCount = fn(db:sqlite.Database, guildId:str):num { len(projectsOf(db, guildId)) }
+
+/**
+ * Retires a guild. It must own no live project; people are checked by the caller
+ * (the people module depends on this one).
+ */
+export val retireGuild = fn(db:sqlite.Database, id:str, now:num):nil {
+    val g = findGuild(db, id)
+    if (g == nil) { domainError("unknown guild: $id") }
+    if ((g as Guild).retiredAt != nil) { domainError("guild $id is already retired") }
+    if (liveCount(db, id) > 0) { domainError("guild $id still owns projects; transfer or retire them first") }
+    sqlite.exec(db, "UPDATE guild SET retired_at = ? WHERE id = ?", now, id)
+    nil
+}
+
+export val reinstateGuild = fn(db:sqlite.Database, id:str):nil {
+    val g = findGuild(db, id)
+    if (g == nil) { domainError("unknown guild: $id") }
+    if ((g as Guild).retiredAt == nil) { domainError("guild $id is not retired") }
+    sqlite.exec(db, "UPDATE guild SET retired_at = NULL WHERE id = ?", id)
+    nil
+}
+
+export val retireProject = fn(db:sqlite.Database, id:str, now:num):nil {
+    val p = findProject(db, id)
+    if (p == nil) { domainError("unknown project: $id") }
+    if ((p as Project).retiredAt != nil) { domainError("project $id is already retired") }
+    sqlite.exec(db, "UPDATE project SET retired_at = ? WHERE id = ?", now, id)
+    nil
+}
+
+export val reinstateProject = fn(db:sqlite.Database, id:str):nil {
+    val p = findProject(db, id)
+    if (p == nil) { domainError("unknown project: $id") }
+    if ((p as Project).retiredAt == nil) { domainError("project $id is not retired") }
+    val owner = currentOwner(db, id)
+    if (owner != nil && (findGuild(db, owner as str) as Guild).retiredAt != nil) { domainError("its guild is retired; reinstate the guild or transfer the project first") }
+    sqlite.exec(db, "UPDATE project SET retired_at = NULL WHERE id = ?", id)
+    nil
 }

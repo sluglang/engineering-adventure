@@ -112,7 +112,7 @@ export val everyAdministrationPageRenders = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val e = enter(d)
-    ["/admin", "/admin/promotions", "/admin/expeditions", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
+    ["/admin", "/admin/promotions", "/admin/expeditions", "/admin/portfolio", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
         test.assertEqual(send(e.handle, "GET", path, e.cookie).status, 200)
         nil
     })
@@ -247,4 +247,37 @@ export val badExpeditionInputIsExplained = fn() {
     test.assertEqual(post(e, "/admin/expeditions", "name=x&objective=y&starts=2030-01-01&ends=2030-03-01&unit=projects&goal=3&milestones=banana&step=publish").status, 400)
     test.assertEqual(post(e, "/admin/expeditions", "name=x&objective=y&starts=2030-01-01&ends=2030-03-01&unit=projects&goal=3&milestones=&rules=nope&step=publish").status, 400)
     test.assertEqual(expedition.all(d), [])
+}
+
+@test
+export val guildsAndProjectsAreManagedAndAudited = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    p.createGuild(d, "g2", "Claims", 0)
+    val e = enter(d)
+    test.assertEqual(post(e, "/admin/portfolio/guild", "name=Data+Platform&motto=Ship&description=").headers["location"], "/admin/portfolio?done=guild-added")
+    test.assertEqual(post(e, "/admin/portfolio/guild", "name=data+platform").status, 400)
+    test.assertEqual(post(e, "/admin/portfolio/project", "name=Ledger&description=&guild=data-platform").status, 303)
+    test.assertEqual(p.currentOwner(d, "ledger"), "data-platform")
+    test.assertEqual(post(e, "/admin/portfolio/guild/edit", "id=data-platform&name=Data+and+AI&motto=&description=").status, 303)
+    test.assertEqual((p.findGuild(d, "data-platform") as p.Guild).name, "Data and AI")
+    // A transfer is previewed first, then confirmed.
+    val preview = post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=2030-01-01&step=preview")
+    test.assertEqual(preview.status, 200)
+    test.assertTrue(has(preview.body, "Confirm transfer") && has(preview.body, "lifetime XP"))
+    test.assertEqual(p.currentOwner(d, "p1"), "g1")
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=2030-01-01&step=confirm").status, 303)
+    test.assertEqual(p.currentOwner(d, "p1"), "g2")
+    // Retiring a project withdraws its open quests; its guild can then be retired.
+    test.assertEqual(post(e, "/admin/portfolio/guild/retire", "id=g2").status, 400)
+    test.assertEqual(post(e, "/admin/portfolio/project/retire", "id=p1").status, 303)
+    val q = sqlite.query(d, "SELECT status, reason FROM opportunity WHERE id = 'q1'") as list<{status: str, reason: str}>
+    test.assertEqual([q[0].status, q[0].reason], ["withdrawn", "project retired"])
+    test.assertEqual(post(e, "/admin/portfolio/guild/retire", "id=g2").status, 303)
+    test.assertTrue(has(send(e.handle, "GET", "/guilds/g2").body, "This guild is no longer active"))
+    test.assertTrue(has(send(e.handle, "GET", "/projects/p1").body, "This project is no longer active"))
+    test.assertFalse(has(send(e.handle, "GET", "/projects").body, "/projects/p1"))
+    val audit = send(e.handle, "GET", "/admin/audit", e.cookie).body
+    test.assertTrue(has(audit, "project.transfer") && has(audit, "guild.retire") && has(audit, "project.retire") && has(audit, "guild.add"))
+    test.assertEqual(post(e, "/admin/portfolio/project/reinstate", "id=p1").status, 400)
 }

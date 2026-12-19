@@ -261,6 +261,11 @@ export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num,
 export type Cycle = {completion: Summary, discovery: engine.Summary}
 
 export val cycle = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy = state.policyFromConfig()):Cycle {
+    val project = portfolio.findProject(db, projectId)
+    if (project != nil && (project as portfolio.Project).retiredAt != nil) {
+        // A retired project is left alone: no settling, discovery or awards.
+        return {completion: emptySummary, discovery: {created: 0, revived: 0, updated: 0, unverifiable: 0, withdrawn: 0}}
+    }
     val settled = evaluate(db, projectId, origin, now, policy, freshness)
     val discovered = engine.reconcile(db, projectId, origin, now, policy, freshness)
     achievement.evaluate(db, projectId, origin, now, policy, freshness)

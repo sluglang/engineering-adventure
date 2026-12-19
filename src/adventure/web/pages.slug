@@ -319,7 +319,8 @@ export val home = fn(ctx:Ctx):str {
  */
 val chronicle = fn(ctx:Ctx, s:season.Season):any {
     val ranked = std.sort(
-        portfolio.listGuilds(ctx.db) /> map(fn(g:portfolio.Guild):{name: str, id: str, xp: num} { {name: g.name, id: g.id, xp: ledger.guildSeasonXp(ctx.db, g.id, s.id)} }),
+        portfolio.listGuilds(ctx.db, true) /> map(fn(g:portfolio.Guild):{name: str, id: str, xp: num, retired: bool} { {name: g.name, id: g.id, xp: ledger.guildSeasonXp(ctx.db, g.id, s.id), retired: g.retiredAt != nil} })
+            /> filter(fn(r:{name: str, id: str, xp: num, retired: bool}):bool { !r.retired || r.xp > 0 }) /> map(fn(r:{name: str, id: str, xp: num, retired: bool}):{name: str, id: str, xp: num} { {name: r.name, id: r.id, xp: r.xp} }),
         fn(a:{name: str, id: str, xp: num}, b:{name: str, id: str, xp: num}):bool { a.xp > b.xp })
     val top:num = if (len(ranked) > 0) { ranked[0].xp } else { 0 }
     val champions = ranked /> filter(fn(r:{name: str, id: str, xp: num}):bool { top > 0 && r.xp == top })
@@ -384,7 +385,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
     val ranked = standings(ctx)
     val mine = find(ranked, fn(r:Standing):bool { r.guild.id == g.id })
     val mineXp:num = match mine { nil => 0; m => m.seasonXp }
-    val mineLife:num = match mine { nil => 0; m => m.lifetimeXp }
+    val mineLife:num = match mine { nil => ledger.guildLifetimeXp(ctx.db, g.id); m => m.lifetimeXp }
     val minePotential:num = match mine { nil => 0; m => m.potentialXp }
     val mineQuests:num = match mine { nil => 0; m => m.quests }
     val rank = len(ranked /> filter(fn(r:Standing):bool { r.seasonXp > mineXp }))
@@ -393,7 +394,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
     val owned = portfolio.projectsOf(ctx.db, g.id)
     val members = people.membersOf(ctx.db, g.id)
     view.page("guilds", g.name, ctx.dataMode, "guild", {
-        name: g.name, motto: g.motto, description: g.description, seasonName: seasonName(ctx),
+        name: g.name, motto: g.motto, description: g.description, retired: g.retiredAt != nil, seasonName: seasonName(ctx),
         seasonXp: mineXp, lifetimeXp: mineLife,
         rankNote: "ranked ${rank + 1} of ${len(ranked)} this season",
         potentialXp: minePotential, questsLine: format.count(mineQuests, "quest"), bonusXp: bonusTotal(ctx, quests), hasFlyer: true, flyerHref: format.segment(g.id), projectCount: len(owned),
@@ -421,7 +422,7 @@ export val projects = fn(ctx:Ctx, query:map<str, str>):str {
     val guildFilter = parameter(query, "guild")
     val text = parameter(query, "q")
     val needle = string.lower(string.trim(text))
-    val all = sqlite.query(ctx.db, "SELECT p.id, p.name, g.id AS guild_id, g.name AS guild_name FROM project p LEFT JOIN project_ownership w ON w.project_id = p.id AND w.to_at IS NULL LEFT JOIN guild g ON g.id = w.guild_id ORDER BY p.name") as list<{id: str, name: str, guild_id: str|nil, guild_name: str|nil}>
+    val all = sqlite.query(ctx.db, "SELECT p.id, p.name, g.id AS guild_id, g.name AS guild_name FROM project p LEFT JOIN project_ownership w ON w.project_id = p.id AND w.to_at IS NULL LEFT JOIN guild g ON g.id = w.guild_id WHERE p.retired_at IS NULL ORDER BY p.name") as list<{id: str, name: str, guild_id: str|nil, guild_name: str|nil}>
     val matching = all /> filter(fn(r):bool {
         (guildFilter == "" || r.guild_id == guildFilter)
             && (needle == "" || len(string.split(string.lower(r.name), needle)) > 1)
@@ -511,7 +512,7 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
     })
     val history = portfolio.ownershipHistory(ctx.db, p.id)
     view.page("projects", p.name, ctx.dataMode, "project", {
-        name: p.name, description: p.description, guildName: ownerName, guildHref: ownerHref,
+        name: p.name, description: p.description, retired: p.retiredAt != nil, guildName: ownerName, guildHref: ownerHref,
         lifetimeXp: lifetime, levelNumber: standing.level.number, levelTitle: standing.level.title, levelPercent: standing.percent, nextNote: nextNote, seasonName: seasonName(ctx),
         seasonXp: seasonXp,
         potentialXp: potential.potentialXp, questsLine: format.count(potential.quests, "quest"), bonusXp: bonusTotal(ctx, quests),

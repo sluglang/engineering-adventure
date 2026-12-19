@@ -98,3 +98,16 @@ export val honourSwitchesAreSeparate = fn() {
     test.assertTrue(a.showProfile && a.showHall)
     test.assertFalse(a.showFeed || a.showSpectator)
 }
+
+@test
+export val peopleCannotJoinOrMoveToARetiredGuild = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    defer { sqlite.close(d) }
+    p.createGuild(d, "g1", "Underwriting", 0)
+    p.createGuild(d, "g2", "Claims", 0)
+    people.create(d, "a", "Ada", nil, "g1", 0)
+    p.retireGuild(d, "g2", 10)
+    test.assertThrows(fn() { people.create(d, "b", "Bo", nil, "g2", 20) }, "domain")
+    test.assertThrows(fn() { people.move(d, "a", "g2", 20) }, "domain")
+}

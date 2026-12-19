@@ -53,6 +53,7 @@ val parsed:map<str, mustache.Template> = {
     "admin-ledger": mustache.parse(assets.templates["admin-ledger"] ?? ""),
     "admin-quests": mustache.parse(assets.templates["admin-quests"] ?? ""),
     "admin-expeditions": mustache.parse(assets.templates["admin-expeditions"] ?? ""),
+    "admin-portfolio": mustache.parse(assets.templates["admin-portfolio"] ?? ""),
     "admin-people": mustache.parse(assets.templates["admin-people"] ?? ""),
     "admin-audit": mustache.parse(assets.templates["admin-audit"] ?? "")
 }

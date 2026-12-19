@@ -124,5 +124,13 @@ export val all:list<Migration> = [
         statements: [
             "CREATE TABLE expedition (id TEXT PRIMARY KEY, name TEXT NOT NULL CHECK (length(name) > 0), objective TEXT NOT NULL CHECK (length(objective) > 0), narrative TEXT, art TEXT, boss TEXT, starts_at INTEGER NOT NULL, ends_at INTEGER NOT NULL, unit TEXT NOT NULL CHECK (unit IN ('quests', 'projects')), goal INTEGER NOT NULL CHECK (goal >= 1), milestones TEXT NOT NULL DEFAULT '[]', categories TEXT NOT NULL DEFAULT '[]', rules TEXT NOT NULL DEFAULT '[]', subjects TEXT NOT NULL DEFAULT '[]', projects TEXT NOT NULL DEFAULT '[]', guilds TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL, cancelled_at INTEGER, CHECK (starts_at < ends_at))"
         ]
+    },
+    {
+        version: 14,
+        name: "retire-guilds-and-projects",
+        statements: [
+            "ALTER TABLE guild ADD COLUMN retired_at INTEGER",
+            "ALTER TABLE project ADD COLUMN retired_at INTEGER"
+        ]
     }
 ]

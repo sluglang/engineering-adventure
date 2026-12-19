@@ -28,7 +28,13 @@ failures before changing the environment.
   - `src/adventure/persistence/migrations.slug`: ordered schema migrations
     (append only; never edit a shipped one).
   - `src/adventure/domain/portfolio.slug`: guilds, projects and ownership
-    history (intervals; `ownerAt` attributes by time).
+    history (intervals; `ownerAt` attributes by time). Guilds and projects are
+    created in the Office (`addGuild`/`addProject`, identity slugged from the
+    name), edited, transferred (refused if XP or achievements exist after the
+    date) and retired, never deleted (`retired_at`; migration 14). Lists default
+    to live; `includeRetired` for history. Retiring a project withdraws its open
+    quests (operations) and `completion.cycle` skips it. Record
+    `2026-12-18-guild-and-project-management.md`.
   - `src/adventure/intelligence/observation.slug`: normalized observations;
     content-hash ids make ingestion idempotent; `real` and `simulated`
     origins are kept apart.

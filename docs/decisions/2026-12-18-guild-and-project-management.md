@@ -1,6 +1,6 @@
 # Guild and project management in the Office
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -70,11 +70,8 @@ working because it creates through the same functions.
 
 Migration 14 only adds columns. Existing databases keep all rows live.
 
-## Open questions for the user
+## Answers to the open questions
 
-1. Should a guild name be freely editable, or only by retiring and creating
-   anew? Recommendation: editable, as it is display data.
-2. May a back-dated transfer be allowed at all, given the refusal rule above?
-   Recommendation: yes, only when no XP or achievement exists after the date.
-3. Should retiring a project be allowed while it has open quests? Recommendation:
-   yes; they are withdrawn with the reason "project retired".
+Guild names are editable. A back-dated transfer is allowed when no XP or
+achievement exists after the date. A project may be retired while it has open
+quests, which are withdrawn with the reason "project retired".

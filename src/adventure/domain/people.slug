@@ -59,7 +59,9 @@ val tidyContact = fn(contact:str|nil):str|nil {
 export val create = fn(db:sqlite.Database, id:str, name:str, contact:str|nil, guildId:str, now:num):Person {
     val clean = tidyName(name)
     val reach = tidyContact(contact)
-    if (portfolio.findGuild(db, guildId) == nil) { invalid("unknown guild: $guildId") }
+    val g = portfolio.findGuild(db, guildId)
+    if (g == nil) { invalid("unknown guild: $guildId") }
+    if ((g as portfolio.Guild).retiredAt != nil) { invalid("that guild is retired") }
     atomic.atomically(db, fn(d:sqlite.Database):Person {
         sqlite.exec(d, "INSERT INTO person (id, name, contact, created_at) VALUES (?, ?, ?, ?)", id, clean, reach, now)
         sqlite.exec(d, "INSERT INTO person_membership (person_id, guild_id, from_at) VALUES (?, ?, ?)", id, guildId, now)
@@ -142,7 +144,9 @@ export val edit = fn(db:sqlite.Database, id:str, name:str, contact:str|nil):Pers
  */
 export val move = fn(db:sqlite.Database, id:str, toGuildId:str, now:num):nil {
     active(db, id)
-    if (portfolio.findGuild(db, toGuildId) == nil) { invalid("unknown guild: $toGuildId") }
+    val g = portfolio.findGuild(db, toGuildId)
+    if (g == nil) { invalid("unknown guild: $toGuildId") }
+    if ((g as portfolio.Guild).retiredAt != nil) { invalid("that guild is retired") }
     if (currentGuild(db, id) == toGuildId) { invalid("that person is already in that guild") }
     atomic.atomically(db, fn(d:sqlite.Database):nil {
         if (sqlite.exec(d, "UPDATE person_membership SET to_at = ? WHERE person_id = ? AND to_at IS NULL AND from_at <= ?", now, id, now) != 1) {

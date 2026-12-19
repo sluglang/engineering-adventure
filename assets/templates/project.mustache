@@ -2,6 +2,7 @@
       <section class="card" aria-labelledby="page-title">
         <span class="eyebrow accent">Project Character Sheet</span>
         <h1 id="page-title" class="headline-lg">{{name}}</h1>
+        {{#retired}}<p><span class="pill neutral">Retired</span> <span class="muted">This project is no longer active. Its history is kept and it earns no new quests.</span></p>{{/retired}}
         <p class="muted">{{#guildName}}Owned by <a href="/guilds/{{guildHref}}">{{guildName}}</a>.{{/guildName}}{{#description}} {{description}}{{/description}}</p>
       </section>
       <section class="stats" aria-label="Progression">

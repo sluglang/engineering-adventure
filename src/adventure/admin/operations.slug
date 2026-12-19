@@ -14,6 +14,7 @@ val ledger = import("adventure.game.ledger")
 val promotion = import("adventure.game.promotion")
 val scope = import("adventure.game.scope")
 val expedition = import("adventure.game.expedition")
+val achievement = import("adventure.game.achievement")
 val policyModule = import("adventure.policy.policy")
 
 /**
@@ -196,6 +197,102 @@ export val cancelExpedition = fn(db:sqlite.Database, id:str, by:By):nil {
     atomic.atomically(db, fn(x:sqlite.Database):nil {
         expedition.cancel(x, id, by.now)
         audit.record(x, by.actor, "expedition.cancel", id, {name: e.name, at: by.now}, by.wall)
+    })
+}
+
+// Guilds and projects
+
+export type TransferPreview = {projectName: str, from: str, to: str, lifetimeXp: num, achievements: num, openQuests: num}
+
+val guildNameOf = fn(db:sqlite.Database, id:str):str { match portfolio.findGuild(db, id) { nil => id; g => g.name } }
+
+export val addGuild = fn(db:sqlite.Database, name:str, description:str|nil, motto:str|nil, by:By):portfolio.Guild {
+    atomic.atomically(db, fn(x:sqlite.Database):portfolio.Guild {
+        val made = portfolio.addGuild(x, name, description, motto, by.now)
+        audit.record(x, by.actor, "guild.add", made.id, {name: made.name}, by.wall)
+        made
+    })
+}
+
+export val editGuild = fn(db:sqlite.Database, id:str, name:str, description:str|nil, motto:str|nil, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        val before = guildNameOf(x, id)
+        val after = portfolio.editGuild(x, id, name, description, motto)
+        audit.record(x, by.actor, "guild.edit", id, {from: before, name: after.name}, by.wall)
+    })
+}
+
+export val retireGuild = fn(db:sqlite.Database, id:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        if (len(people.membersOf(x, id)) > 0) { invalid("that guild still has members; move them first") }
+        portfolio.retireGuild(x, id, by.now)
+        audit.record(x, by.actor, "guild.retire", id, {name: guildNameOf(x, id)}, by.wall)
+    })
+}
+
+export val reinstateGuild = fn(db:sqlite.Database, id:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        portfolio.reinstateGuild(x, id)
+        audit.record(x, by.actor, "guild.reinstate", id, {name: guildNameOf(x, id)}, by.wall)
+    })
+}
+
+export val addProject = fn(db:sqlite.Database, name:str, description:str|nil, guildId:str, by:By):portfolio.Project {
+    atomic.atomically(db, fn(x:sqlite.Database):portfolio.Project {
+        val made = portfolio.addProject(x, name, description, guildId, by.now)
+        audit.record(x, by.actor, "project.add", made.id, {name: made.name, guild: guildId}, by.wall)
+        made
+    })
+}
+
+export val editProject = fn(db:sqlite.Database, id:str, name:str, description:str|nil, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        val after = portfolio.editProject(x, id, name, description)
+        audit.record(x, by.actor, "project.edit", id, {name: after.name}, by.wall)
+    })
+}
+
+/**
+ * What a transfer would change, for confirmation: the project keeps its XP and
+ * achievements, past XP stays with the old guild, later completions go to the new.
+ */
+export val previewTransfer = fn(db:sqlite.Database, projectId:str, toGuildId:str, at:num):TransferPreview {
+    val p = portfolio.findProject(db, projectId)
+    if (p == nil) { invalid("unknown project") }
+    val owner = portfolio.currentOwner(db, projectId) ?? ""
+    val to = portfolio.findGuild(db, toGuildId)
+    if (to == nil) { invalid("unknown guild") }
+    if (owner == toGuildId) { invalid("that project already belongs to that guild") }
+    if ((to as portfolio.Guild).retiredAt != nil) { invalid("that guild is retired") }
+    val later = portfolio.recordedAfter(db, projectId, at)
+    if (later != nil) { invalid("this project has XP or achievements recorded after that date, so it cannot be transferred from then") }
+    {
+        projectName: (p as portfolio.Project).name, from: guildNameOf(db, owner), to: (to as portfolio.Guild).name,
+        lifetimeXp: ledger.lifetimeXp(db, projectId), achievements: len(achievement.forProject(db, projectId)),
+        openQuests: len(engine.forProject(db, projectId, ["available", "partially_satisfied", "unverifiable"]))
+    }
+}
+
+export val transferProject = fn(db:sqlite.Database, projectId:str, toGuildId:str, at:num, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        val from = portfolio.currentOwner(x, projectId) ?? ""
+        portfolio.transferProject(x, projectId, toGuildId, at)
+        audit.record(x, by.actor, "project.transfer", projectId, {from: from, to: toGuildId, at: at}, by.wall)
+    })
+}
+
+export val retireProject = fn(db:sqlite.Database, id:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        portfolio.retireProject(x, id, by.now)
+        val withdrawn = sqlite.exec(x, "UPDATE opportunity SET status = 'withdrawn', reason = 'project retired', updated_at = ? WHERE project_id = ? AND status IN ('available', 'partially_satisfied', 'unverifiable')", by.now, id)
+        audit.record(x, by.actor, "project.retire", id, {withdrawnQuests: withdrawn}, by.wall)
+    })
+}
+
+export val reinstateProject = fn(db:sqlite.Database, id:str, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        portfolio.reinstateProject(x, id)
+        audit.record(x, by.actor, "project.reinstate", id, {}, by.wall)
     })
 }
 

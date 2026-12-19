@@ -508,3 +508,21 @@ export val noBonusIsPaidOnGroundAlreadyRewarded = fn() {
     test.assertEqual(ledger.lifetimeXp(d, "p1"), 65)
     test.assertEqual(len(ledger.entries(d, "p1")), 1)
 }
+
+@test
+export val aRetiredProjectIsLeftAloneAndPicksUpAgainWhenReinstated = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    observe(d, "dependency_inventory", 1000, inventory("3.1.12"))
+    cycle(d, 2000)
+    test.assertEqual(engine.potentialForProject(d, "p1").quests, 1)
+    p.retireProject(d, "p1", 2500)
+    // Observations still arrive, but nothing is discovered, settled or awarded.
+    observe(d, "dependency_inventory", 3000, inventory("3.2.12"))
+    val c = cycle(d, 3500)
+    test.assertEqual(c.completion.completed, 0)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 0)
+    p.reinstateProject(d, "p1")
+    test.assertEqual(cycle(d, 4000).completion.completed, 1)
+    test.assertEqual(ledger.lifetimeXp(d, "p1"), 15)
+}

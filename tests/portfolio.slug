@@ -104,3 +104,73 @@ export val databaseRefusesTwoCurrentOwners = fn() {
         sqlite.exec(d, "INSERT INTO project_ownership (project_id, guild_id, from_at) VALUES ('p-engine', 'g-claims', 300)")
     })
 }
+
+@test
+export val slugifyMakesReadableIdentities = fn() {
+    test.assertEqual(p.slugify("Decision  Engine!"), "decision-engine")
+    test.assertEqual(p.slugify("  --Ünder 2 "), "nder-2")
+    test.assertEqual(p.slugify("***"), "")
+}
+
+@test
+export val addedGuildsAndProjectsGetUniqueIdentities = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val g = p.addGuild(d, "Data Platform", " Move fast ", "", 300)
+    test.assertEqual(g.id, "data-platform")
+    test.assertEqual(g.description, "Move fast")
+    test.assertEqual(g.motto, nil)
+    test.assertThrows(fn() { p.addGuild(d, "data platform", nil, nil, 300) }, "domain")
+    test.assertThrows(fn() { p.addGuild(d, "!!!", nil, nil, 300) }, "domain")
+    val a = p.addProject(d, "Ledger", nil, "data-platform", 400)
+    val b = p.addProject(d, "Ledger!", nil, "data-platform", 400)
+    test.assertEqual([a.id, b.id], ["ledger", "ledger-2"])
+    test.assertEqual(p.currentOwner(d, "ledger-2"), "data-platform")
+}
+
+@test
+export val guildNamesAreEditableButStayUnique = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val g = p.editGuild(d, "g-under", "Risk Guild", "x", nil)
+    test.assertEqual([g.id, g.name, g.motto], ["g-under", "Risk Guild", nil])
+    test.assertThrows(fn() { p.editGuild(d, "g-under", "claims", nil, nil) }, "domain")
+    test.assertEqual((p.editProject(d, "p-engine", "Engine v2", nil)).name, "Engine v2")
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-under")
+}
+
+@test
+export val retiredGuildsAndProjectsLeaveListingsButKeepHistory = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { p.retireGuild(d, "g-under", 500) }, "domain")
+    p.retireProject(d, "p-engine", 500)
+    test.assertEqual(p.projectsOf(d, "g-under"), [])
+    test.assertEqual(len(p.projectsOf(d, "g-under", true)), 1)
+    test.assertEqual((p.findProject(d, "p-engine") as p.Project).retiredAt, 500)
+    p.retireGuild(d, "g-under", 600)
+    test.assertEqual(len(p.listGuilds(d)), 1)
+    test.assertEqual(len(p.listGuilds(d, true)), 2)
+    // A retired guild cannot receive projects, and a project cannot return to it.
+    test.assertThrows(fn() { p.addProject(d, "New", nil, "g-under", 700) }, "domain")
+    test.assertThrows(fn() { p.reinstateProject(d, "p-engine") }, "domain")
+    test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-under", 700) }, "domain")
+    p.reinstateGuild(d, "g-under")
+    p.reinstateProject(d, "p-engine")
+    test.assertEqual(len(p.projectsOf(d, "g-under")), 1)
+    test.assertThrows(fn() { p.reinstateProject(d, "p-engine") }, "domain")
+}
+
+@test
+export val backDatedTransfersAreRefusedOnceLaterWorkIsRecorded = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertEqual(p.recordedAfter(d, "p-engine", 0), nil)
+    sqlite.exec(d, "INSERT INTO achievement_award (project_id, achievement, guild_id, awarded_at, evidence) VALUES ('p-engine', 'first-steps', 'g-under', 1000, '{}')")
+    test.assertEqual(p.recordedAfter(d, "p-engine", 500), 1000)
+    test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-claims", 500) }, "domain")
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-under")
+    p.transferProject(d, "p-engine", "g-claims", 1000)
+    test.assertEqual(p.currentOwner(d, "p-engine"), "g-claims")
+    test.assertEqual(p.ownerAt(d, "p-engine", 999), "g-under")
+}
