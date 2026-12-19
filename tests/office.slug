@@ -46,7 +46,7 @@ val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), 
 type Entry = {handle: http.Handler, cookie: str, csrf: str}
 
 // Signs in and reads the CSRF token back from the page.
-val enter = fn(d:sqlite.Database, reader:build.Reader = {fetch: fn(url:str):build.Fetched { {ok: false, body: "", error: "no network in tests"} }, pauseMs: 0}):Entry {
+val enter = fn(d:sqlite.Database, reader:build.Reader = {fetch: fn(url:str):build.Fetched { {ok: false, body: "", error: "no network in tests", status: 0} }, pauseMs: 0}):Entry {
     val h = app.handler(d, app.liveMode, settings, reader)
     val r = send(h, "POST", "/admin/login", "", "name=Morgan&key=$key")
     test.assertEqual(r.status, 303)
@@ -339,7 +339,7 @@ export val sourcesAreAddedCollectedAndRemovedWithoutTouchingTheNetwork = fn() {
     val pom = "<project><groupId>g</groupId><artifactId>a</artifactId><version>1</version><properties><java.version>21</java.version></properties><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>1.0</version></dependency></dependencies></project>"
     val reader:build.Reader = {
         fetch: fn(url:str):build.Fetched {
-            if (url == "https://raw.githubusercontent.com/org/repo/main/pom.xml") { {ok: true, body: pom, error: ""} } else { {ok: false, body: "", error: "HTTP 404"} }
+            if (url == "https://raw.githubusercontent.com/org/repo/main/pom.xml") { {ok: true, body: pom, error: "", status: 200} } else { {ok: false, body: "", error: "HTTP 404", status: 404} }
         },
         pauseMs: 0
     }
@@ -351,7 +351,14 @@ export val sourcesAreAddedCollectedAndRemovedWithoutTouchingTheNetwork = fn() {
     val id = source.all(d)[0].id
     test.assertEqual(source.all(d)[0].ref, "main")
     test.assertEqual(post(e, "/admin/sources/collect", "id=$id").status, 303)
-    time.sleepMs(200)
+    // The collection runs in the background; wait for it, up to a few seconds.
+    val waitFor = fn(tries:num):nil {
+        if (tries > 0 && obs.latest(d, "p1", "jvm_version", "real") == nil) {
+            time.sleepMs(100)
+            recur(tries - 1)
+        } else { nil }
+    }
+    waitFor(50)
     val seen = obs.latest(d, "p1", "jvm_version", "real")
     test.assertEqual((seen as obs.Observation).payload.build, "21")
     test.assertTrue(has(send(e.handle, "GET", "/admin/sources", e.cookie).body, "just now") || has(send(e.handle, "GET", "/admin/sources", e.cookie).body, "ago"))

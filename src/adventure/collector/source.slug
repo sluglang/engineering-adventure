@@ -58,6 +58,10 @@ export val all = fn(db:sqlite.Database):list<Source> {
     rows /> map(toSource)
 }
 
+export val forProject = fn(db:sqlite.Database, projectId:str):list<Source> {
+    all(db) /> filter(fn(s:Source):bool { s.projectId == projectId })
+}
+
 export val find = fn(db:sqlite.Database, id:num):Source|nil {
     val rows = sqlite.query(db, "SELECT id, project_id, provider, repo, ref, path, created_at FROM project_source WHERE id = ? AND removed_at IS NULL", id) as list<Row>
     match rows {

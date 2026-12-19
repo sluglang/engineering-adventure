@@ -99,6 +99,12 @@ public GitHub repositories added there; the host is fixed to
 send conditional-request headers, so the courtesy is the slow default interval and
 the pause, not ETags. Dependencies whose versions come from a parent or BOM are not
 read yet, so Spring Boot applications show few dependency quests (see the record).
+A project with several sources is read as one inventory (the union; the first
+source wins for an artifact both name). An HTTP 403 or 429 stops the read and the
+next attempt waits for the interval. A collection already running when the server
+is stopped finishes first (up to about a minute for a large repository), then the
+process exits; nothing is left half written. Requests carry curl's default
+User-Agent, because `slug.net.fetch` cannot set headers.
 Quests need approved targets in the policy file for the dependencies you care
 about (`adventure.policy`).
 

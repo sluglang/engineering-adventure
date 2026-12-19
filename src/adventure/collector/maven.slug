@@ -37,6 +37,32 @@ val effectiveProperties = fn(root:pom.Pom, others:list<pom.Pom>):map<str, str> {
     builtin + own
 }
 
+/**
+ * Combines the analyses of several sources of one project. A project is not
+ * one repository, so the inventory is the union; where two sources name the
+ * same artifact the first source wins. The Java level and framework come from
+ * the first source that declares them.
+ */
+export val merge = fn(parts:list<Analysis>):Analysis {
+    val start:Gathered = {found: [], unresolved: [], seen: []}
+    val all = parts /> reduce(start, fn(acc:Gathered, a:Analysis):Gathered {
+        val withFound = a.dependencies /> reduce(acc, fn(g:Gathered, d:Found):Gathered {
+            if (contains(g.seen, d.name)) { g } else { g + {found: g.found :+ d, seen: g.seen :+ d.name} }
+        })
+        a.unresolved /> reduce(withFound, fn(g:Gathered, n:str):Gathered {
+            if (contains(g.seen, n)) { g } else { g + {unresolved: g.unresolved :+ n, seen: g.seen :+ n} }
+        })
+    })
+    val jvms = parts /> filter(fn(a:Analysis):bool { a.jvm != nil })
+    val frameworks = parts /> filter(fn(a:Analysis):bool { a.framework != nil })
+    {
+        dependencies: all.found, unresolved: all.unresolved,
+        jvm: if (len(jvms) == 0) { nil } else { jvms[0].jvm },
+        framework: if (len(frameworks) == 0) { nil } else { frameworks[0].framework },
+        files: parts /> reduce(0, fn(n:num, a:Analysis):num { n + a.files })
+    }
+}
+
 val expandedGroup = fn(group:str, properties:map<str, str>):str { pom.expand(group, properties) ?? group }
 
 val nameOf = fn(group:str, artifact:str):str { "$group:$artifact" }

@@ -70,6 +70,7 @@ val main = fn() {
             val again = select {
                 recv halt /> fn(_) { false }
                 after 60000 /> fn(_) {
+                    defer onerror(e) { println("Collector pass failed: ${(e as {type: str, msg: str}).msg}") }
                     run.runDue(database, time.nowMs(), intervalMs, {fetch: web.get, pauseMs: pauseMs}, policyModule.load(policyModule.configuredPath()))
                     true
                 }
@@ -77,7 +78,7 @@ val main = fn() {
             if (again) { recur() } else { nil }
         }
         spawn { collectLoop() }
-        println("Collectors on: every ${cfg("collectors.interval_minutes", 60)} minutes, ${len(run.due(database, time.nowMs(), 0))} source(s)")
+        println("Collectors on: every ${cfg("collectors.interval_minutes", 60)} minutes, ${len(run.due(database, time.nowMs(), 0))} project(s)")
     }
 
     // The Game Master's Office opens only with a key; the demo makes one up.

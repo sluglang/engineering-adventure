@@ -143,8 +143,8 @@ val fresh = fn() {
 val serving = fn(files:map<str, str>):build.Fetch {
     fn(url:str):build.Fetched {
         match files[url] {
-            nil => {ok: false, body: "", error: "HTTP 404"}
-            body => {ok: true, body: body, error: ""}
+            nil => {ok: false, body: "", error: "HTTP 404", status: 404}
+            body => {ok: true, body: body, error: "", status: 200}
         }
     }
 }
@@ -232,11 +232,80 @@ export val duenessFollowsTheLastAttemptSoFailuresRetryLaterNotAtOnce = fn() {
     defer { sqlite.close(d) }
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
     val hour = 3600000
-    test.assertEqual(run.due(d, 5 * hour, hour) /> map(fn(x:source.Source):num { x.id }), [s.id])
+    test.assertEqual(run.due(d, 5 * hour, hour), ["petclinic"])
     test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: serving({}), pauseMs: 0}, policyModule.defaults()), 1)
     test.assertEqual(run.due(d, 5 * hour + 1000, hour), [])
     test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, false)
     test.assertEqual(len(run.due(d, 6 * hour + 5000, hour)), 1)
     test.assertEqual(run.runDue(d, 6 * hour + 5000, hour, {fetch: serving({[base + "pom.xml"]: bootPom}), pauseMs: 0}, policyModule.defaults()), 1)
     test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, true)
+}
+
+val firstPom = "<project><groupId>g</groupId><artifactId>a</artifactId><version>1</version><properties><java.version>17</java.version></properties><dependencies><dependency><groupId>x</groupId><artifactId>one</artifactId><version>1.0</version></dependency></dependencies></project>"
+val secondPom = "<project><groupId>g</groupId><artifactId>b</artifactId><version>1</version><dependencies><dependency><groupId>x</groupId><artifactId>two</artifactId><version>2.0</version></dependency><dependency><groupId>x</groupId><artifactId>one</artifactId><version>9.9</version></dependency></dependencies></project>"
+
+@test
+export val severalSourcesOfOneProjectGiveOneInventoryWithBoth = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "petclinic", "org/repo", "main", "", 1)
+    source.add(d, "petclinic", "org/other", "main", "", 2)
+    val fetch = serving({[base + "pom.xml"]: firstPom, ["https://raw.githubusercontent.com/org/other/main/pom.xml"]: secondPom})
+    val report = run.collectAndSettle(d, "petclinic", 1000, {fetch: fetch, pauseMs: 0}, policyModule.defaults())
+    test.assertEqual([report.dependencies, report.jvm, report.failure], [2, "Java 17", nil])
+    val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual(inventory.complete, true)
+    // The first source wins for an artifact both name; the second adds its own.
+    test.assertEqual((inventory.payload.dependencies as list<{name: str, version: str}>) /> map(fn(x:{name: str, version: str}):str { "${x.name}=${x.version}" }), ["x:one=1.0", "x:two=2.0"])
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM observation WHERE kind = 'dependency_inventory'") as list<{n: num}>)[0].n, 1)
+    // One source failing makes the inventory partial rather than replacing it with half of it.
+    run.collectAndSettle(d, "petclinic", 5000, {fetch: serving({[base + "pom.xml"]: firstPom}), pauseMs: 0}, policyModule.defaults())
+    val later = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual(later.complete, false)
+}
+
+@test
+export val aSlowDownAnswerStopsReadingAndIsRetriedLater = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val asked:list<str> = []
+    val calls = fn(url:str):build.Fetched {
+        if (url == base + "pom.xml") { {ok: true, body: rootPom, error: "", status: 200} }
+        else { {ok: false, body: "", error: "HTTP 429", status: 429} }
+    }
+    val report = build.collect(d, s, 1000, calls, 0)
+    test.assertEqual(report.dependencies, 0)
+    test.assertTrue(report.failure != nil)
+    // Nothing partial was recorded as if it were the inventory.
+    test.assertEqual(observation.latest(d, "petclinic", "dependency_inventory", "real"), nil)
+    test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, false)
+}
+
+@test
+export val aThrowingFetchBecomesAFailedRunAndTheNextProjectIsStillRead = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    p.createProject(d, "second", "Second", "g1", 0)
+    source.add(d, "petclinic", "org/repo", "main", "", 1)
+    source.add(d, "second", "org/repo", "main", "", 1)
+    val hour = 3600000
+    val fetch = fn(url:str):build.Fetched {
+        // A fetch function should not throw; if one does, the run is recorded as failed.
+        throw {type: "boom", msg: "disk on fire"}
+    }
+    test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: fetch, pauseMs: 0}, policyModule.defaults()), 2)
+    val failed = sqlite.query(d, "SELECT project_id, error FROM collection_run WHERE outcome = 'failed' ORDER BY project_id, id") as list<{project_id: str, error: str}>
+    test.assertEqual(failed /> map(fn(r:{project_id: str, error: str}):str { r.project_id }), ["petclinic", "petclinic", "second", "second"])
+    test.assertEqual(failed[0].error, "collection failed: disk on fire")
+}
+
+@test
+export val retiredProjectsAreNotCollected = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "petclinic", "org/repo", "main", "", 1)
+    test.assertEqual(run.due(d, 9999999999, 1), ["petclinic"])
+    p.retireProject(d, "petclinic", 5)
+    test.assertEqual(run.due(d, 9999999999, 1), [])
 }

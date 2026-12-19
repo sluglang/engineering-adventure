@@ -1,7 +1,9 @@
 val sqlite = import("slug.db.sqlite")
-val {map, filter} = import("slug.std")
+val {map, filter, reduce, contains} = import("slug.std")
 val source = import("adventure.collector.source")
 val build = import("adventure.collector.build")
+val collection = import("adventure.intelligence.collection")
+val portfolio = import("adventure.domain.portfolio")
 val completion = import("adventure.opportunity.completion")
 val policyModule = import("adventure.policy.policy")
 
@@ -27,9 +29,17 @@ export val lastRun = fn(db:sqlite.Database, projectId:str):LastRun|nil {
     }
 }
 
-export val due = fn(db:sqlite.Database, now:num, intervalMs:num):list<source.Source> {
-    source.all(db) /> filter(fn(s:source.Source):bool {
-        match lastRun(db, s.projectId) {
+/**
+ * The projects with a source that are due: not retired, and not attempted
+ * within the interval. A project with several sources is read as one.
+ */
+export val due = fn(db:sqlite.Database, now:num, intervalMs:num):list<str> {
+    val ids = source.all(db) /> reduce([], fn(acc:list<str>, s:source.Source):list<str> {
+        if (contains(acc, s.projectId)) { acc } else { acc :+ s.projectId }
+    })
+    ids /> filter(fn(id:str):bool {
+        val live = match portfolio.findProject(db, id) { nil => false; p => p.retiredAt == nil }
+        live && match lastRun(db, id) {
             nil => true
             r => now - r.at >= intervalMs
         }
@@ -37,24 +47,40 @@ export val due = fn(db:sqlite.Database, now:num, intervalMs:num):list<source.Sou
 }
 
 /**
- * Collects one source and then lets the game react to what was found: quests
- * are discovered, settled and awarded for the project, exactly as the demo does
- * after each simulated tick. Nothing here awards by itself; evidence decides.
+ * Collects one project from all of its sources and then lets the game react to
+ * what was found: quests are discovered, settled and awarded for the project,
+ * exactly as the demo does after each simulated tick. Nothing here awards by
+ * itself; evidence decides.
+ *
+ * Nothing escapes: any error, including one from a fetch function, is
+ * recorded as a failed collection run, so one project can never stop the rest
+ * and a collector task can never take the server down.
  */
-export val collectAndSettle = fn(db:sqlite.Database, s:source.Source, now:num, reader:build.Reader, policy:policyModule.Policy):build.Report {
-    val report = build.collect(db, s, now, reader.fetch, reader.pauseMs)
-    completion.cycle(db, s.projectId, "real", now, policy)
+export val collectAndSettle = fn(db:sqlite.Database, projectId:str, now:num, reader:build.Reader, policy:policyModule.Policy):build.Report {
+    defer onerror(e) {
+        val msg = (e as {type: str, msg: str}).msg
+        val failed:build.Report = {projectId: projectId, files: 0, dependencies: 0, unresolved: 0, jvm: nil, failure: "collection failed: $msg"}
+        // The database may be gone (the server is stopping); then there is nowhere to record it.
+        defer onerror(again) { return failed }
+        ["dependency_inventory", "jvm_version"] /> map(fn(kind:str):nil {
+            collection.recordFailure(db, projectId, "github-maven", kind, "real", now, now, "collection failed: $msg")
+            nil
+        })
+        return failed
+    }
+    val report = build.collectProject(db, projectId, source.forProject(db, projectId), now, reader.fetch, reader.pauseMs)
+    completion.cycle(db, projectId, "real", now, policy)
     report
 }
 
 /**
- * Collects every due source, one after another, and returns how many it read.
+ * Collects every due project, one after another, and returns how many it read.
  */
 export val runDue = fn(db:sqlite.Database, now:num, intervalMs:num, reader:build.Reader, policy:policyModule.Policy):num {
-    val sources = due(db, now, intervalMs)
-    sources /> map(fn(s:source.Source):nil {
-        collectAndSettle(db, s, now, reader, policy)
+    val projects = due(db, now, intervalMs)
+    projects /> map(fn(id:str):nil {
+        collectAndSettle(db, id, now, reader, policy)
         nil
     })
-    len(sources)
+    len(projects)
 }

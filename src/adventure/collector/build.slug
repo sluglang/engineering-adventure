@@ -10,17 +10,21 @@ val maven = import("adventure.collector.maven")
 val source = import("adventure.collector.source")
 
 /**
- * The build-file collector: reads a project's Maven POM (and the POMs of its
- * modules) from a public repository and records what they say as `real`
- * observations. Every attempt is recorded as a collection run, so a failure is
- * visible and never mistaken for "nothing changed"; a failed run leaves earlier
- * observations alone.
+ * The build-file collector: reads a project's Maven POMs (and the POMs of
+ * their modules) from public repositories and records what they say as `real`
+ * observations. A project may have several sources; they are read together and
+ * recorded as one observation per kind, since the latest observation is the
+ * truth and two sources must not overwrite each other. Every attempt is
+ * recorded as a collection run, so a failure is visible and never mistaken for
+ * "nothing changed"; a failed run leaves earlier observations alone.
  *
  * Reading is polite by construction: one file at a time, a pause between
- * requests, a hard limit on how many module files are read, and a size limit on
- * each. The `fetch` function is passed in so tests never touch the network.
+ * requests, a hard limit on how many module files are read, a size limit on
+ * each, and a stop at the first "slow down" answer (HTTP 403 or 429), leaving the
+ * collection interval to serve as the back-off. The `fetch` function is passed
+ * in so tests never touch the network.
  */
-export type Fetched = {ok: bool, body: str, error: str}
+export type Fetched = {ok: bool, body: str, error: str, status: num}
 
 export type Fetch = fn<Fetched, str>
 
@@ -30,7 +34,7 @@ export type Fetch = fn<Fetched, str>
  */
 export type Reader = {fetch: Fetch, pauseMs: num}
 
-export type Report = {source: source.Source, files: num, dependencies: num, unresolved: num, jvm: str|nil, failure: str|nil}
+export type Report = {projectId: str, files: num, dependencies: num, unresolved: num, jvm: str|nil, failure: str|nil}
 
 val collectorName = "github-maven"
 
@@ -39,77 +43,93 @@ val collectorName = "github-maven"
  */
 export val maxFiles = fn():num { cfg("collectors.max_files", 60) as num }
 
-type Reading = {poms: list<pom.Pom>, failed: list<str>, queue: list<str>, reads: num}
+type Reading = {poms: list<pom.Pom>, failed: list<str>, queue: list<str>, reads: num, blocked: bool}
 
-val fail = fn(db:sqlite.Database, s:source.Source, kinds:list<str>, startedAt:num, message:str):nil {
+val fail = fn(db:sqlite.Database, projectId:str, kinds:list<str>, startedAt:num, message:str):nil {
     kinds /> map(fn(kind:str):nil {
-        collection.recordFailure(db, s.projectId, collectorName, kind, "real", startedAt, startedAt, message)
+        collection.recordFailure(db, projectId, collectorName, kind, "real", startedAt, startedAt, message)
         nil
     })
     nil
 }
 
 /**
- * Reads the root POM and then the modules it names, breadth first, within the limit.
+ * Reads the root POM of a source and then the modules it names, breadth first,
+ * within the limit.
  */
 val readAll = fn(s:source.Source, fetch:Fetch, pauseMs:num):Reading {
     val one = fn(r:Reading, file:str):Reading {
         time.sleepMs(pauseMs)
         val got = fetch(source.rawUrl(s, file))
-        if (!got.ok) { return r + {failed: r.failed :+ "$file: ${got.error}", reads: r.reads + 1} }
+        if (!got.ok) {
+            val slowDown = got.status == 403 || got.status == 429
+            return r + {failed: r.failed :+ "$file: ${got.error}", reads: r.reads + 1, blocked: slowDown}
+        }
         val parsed = pom.parse(got.body)
-        val folder = if (len(string.split(file, "/")) > 1) { string.join(string.split(file, "/")[0:len(string.split(file, "/")) - 1], "/") + "/" } else { "" }
+        val pieces = string.split(file, "/")
+        val folder = if (len(pieces) > 1) { string.join(pieces[0:len(pieces) - 1], "/") + "/" } else { "" }
         val more = parsed.modules /> map(fn(m:str):str { folder + m + "/pom.xml" })
         r + {poms: r.poms :+ parsed, queue: r.queue + more, reads: r.reads + 1}
     }
     val limit = maxFiles()
     val loop = fn(r:Reading):Reading {
-        if (len(r.queue) == 0 || r.reads >= limit) { r }
+        if (len(r.queue) == 0 || r.reads >= limit || r.blocked) { r }
         else {
             val next = r.queue[0]
             recur(one(r + {queue: r.queue[1:len(r.queue)]}, next))
         }
     }
-    val first = one({poms: [], failed: [], queue: [], reads: 0}, "pom.xml")
-    loop(first)
+    loop(one({poms: [], failed: [], queue: [], reads: 0, blocked: false}, "pom.xml"))
 }
 
 /**
- * Collects once for a source at `now`.
+ * Collects once for a project from all of its sources at `now`.
  */
-export val collect = fn(db:sqlite.Database, s:source.Source, now:num, fetch:Fetch, pauseMs:num = 1000):Report {
-    val reading = readAll(s, fetch, pauseMs)
-    val finishedAt = now + 1
-    if (len(reading.poms) == 0) {
-        val why = if (len(reading.failed) > 0) { reading.failed[0] } else { "no pom.xml found" }
-        fail(db, s, ["dependency_inventory", "jvm_version"], now, why)
-        return {source: s, files: 0, dependencies: 0, unresolved: 0, jvm: nil, failure: why}
+export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<source.Source>, now:num, fetch:Fetch, pauseMs:num = 1000):Report {
+    val none:Report = {projectId: projectId, files: 0, dependencies: 0, unresolved: 0, jvm: nil, failure: nil}
+    if (len(sources) == 0) { return none + {failure: "the project has no source"} }
+    // Sources are read in turn; once any asks to slow down, the rest wait for the next pass.
+    val readings:list<Reading> = []
+    val gathered = sources /> reduce(readings, fn(done:list<Reading>, s:source.Source):list<Reading> {
+        if (len(done) > 0 && done[len(done) - 1].blocked) { done } else { done :+ readAll(s, fetch, pauseMs) }
+    })
+    val skipped = len(sources) - len(gathered)
+    val blocked = len(filter(gathered, fn(r:Reading):bool { r.blocked })) > 0
+    val usable = gathered /> filter(fn(r:Reading):bool { len(r.poms) > 0 })
+    val failures = gathered /> reduce([], fn(acc:list<str>, r:Reading):list<str> { acc + r.failed })
+    if (blocked || len(usable) == 0) {
+        val why = if (blocked) { "the host asked us to slow down (${failures[len(failures) - 1]}); will retry later" }
+                  else if (len(failures) > 0) { failures[0] } else { "no pom.xml found" }
+        fail(db, projectId, ["dependency_inventory", "jvm_version"], now, why)
+        return none + {failure: why}
     }
-    val root = reading.poms[0]
-    val analysis = maven.analyse(root, reading.poms[1:len(reading.poms)])
-    // A module file that could not be read leaves the inventory partial.
-    val complete = len(reading.failed) == 0 && len(reading.queue) == 0
+    val analysis = maven.merge(usable /> map(fn(r:Reading):maven.Analysis { maven.analyse(r.poms[0], r.poms[1:len(r.poms)]) }))
+    val leftover = gathered /> reduce(0, fn(n:num, r:Reading):num { n + len(r.queue) })
+    // A file that could not be read, or modules left unread, leaves the inventory partial.
+    val complete = len(failures) == 0 && leftover == 0 && skipped == 0 && len(usable) == len(gathered)
+    val partial = failures + (if (leftover > 0) { ["module limit reached"] } else { [] })
+    val finishedAt = now + 1
     val inventory:map<str, json.Json> = {
         dependencies: analysis.dependencies as json.Json, unresolved: analysis.unresolved as json.Json,
-        files: analysis.files, partial: if (complete) { [] } else { reading.failed + (if (len(reading.queue) > 0) { ["module limit reached"] } else { [] }) }
+        files: analysis.files, partial: partial as json.Json
     }
     observation.ingest(db, {
-        projectId: s.projectId, collector: collectorName, kind: "dependency_inventory", origin: "real",
+        projectId: projectId, collector: collectorName, kind: "dependency_inventory", origin: "real",
         observedAt: now, collectedAt: finishedAt, revision: nil, complete: complete, payload: inventory
     })
-    collection.recordSuccess(db, s.projectId, collectorName, "dependency_inventory", "real", now, finishedAt)
+    collection.recordSuccess(db, projectId, collectorName, "dependency_inventory", "real", now, finishedAt)
     val jvmText:str|nil = match analysis.jvm {
         nil => {
-            fail(db, s, ["jvm_version"], now, "the POM declares no Java version")
+            fail(db, projectId, ["jvm_version"], now, "the POM declares no Java version")
             nil
         }
         j => {
             observation.ingest(db, {
-                projectId: s.projectId, collector: collectorName, kind: "jvm_version", origin: "real",
+                projectId: projectId, collector: collectorName, kind: "jvm_version", origin: "real",
                 observedAt: now, collectedAt: finishedAt, revision: nil, complete: true,
                 payload: {build: j.build, target: j.target, runtime: j.runtime, inferred: j.inferred as json.Json}
             })
-            collection.recordSuccess(db, s.projectId, collectorName, "jvm_version", "real", now, finishedAt)
+            collection.recordSuccess(db, projectId, collectorName, "jvm_version", "real", now, finishedAt)
             "Java ${j.build}"
         }
     }
@@ -117,15 +137,19 @@ export val collect = fn(db:sqlite.Database, s:source.Source, now:num, fetch:Fetc
         nil => nil
         f => {
             observation.ingest(db, {
-                projectId: s.projectId, collector: collectorName, kind: "framework_version", origin: "real",
+                projectId: projectId, collector: collectorName, kind: "framework_version", origin: "real",
                 observedAt: now, collectedAt: finishedAt, revision: nil, complete: true, payload: {name: f.name, version: f.version}
             })
-            collection.recordSuccess(db, s.projectId, collectorName, "framework_version", "real", now, finishedAt)
+            collection.recordSuccess(db, projectId, collectorName, "framework_version", "real", now, finishedAt)
             nil
         }
     }
-    {
-        source: s, files: analysis.files, dependencies: len(analysis.dependencies), unresolved: len(analysis.unresolved),
-        jvm: jvmText, failure: nil
-    }
+    none + {files: analysis.files, dependencies: len(analysis.dependencies), unresolved: len(analysis.unresolved), jvm: jvmText}
+}
+
+/**
+ * Collects a single source as if it were the project's only one.
+ */
+export val collect = fn(db:sqlite.Database, s:source.Source, now:num, fetch:Fetch, pauseMs:num = 1000):Report {
+    collectProject(db, s.projectId, [s], now, fetch, pauseMs)
 }

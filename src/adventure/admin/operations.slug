@@ -335,7 +335,8 @@ export val collectNow = fn(db:sqlite.Database, id:num, reader:build.Reader, by:B
     if (s == nil) { invalid("no such source") }
     audit.record(db, by.actor, "source.collect", (s as source.Source).projectId, {repo: (s as source.Source).repo}, by.wall)
     val policy = policyModule.load(policyModule.configuredPath())
-    spawn { run.collectAndSettle(db, s as source.Source, by.now, reader, policy) }
+    val projectId = (s as source.Source).projectId
+    spawn { run.collectAndSettle(db, projectId, by.now, reader, policy) }
     nil
 }
 
