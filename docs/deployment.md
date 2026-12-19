@@ -70,8 +70,9 @@ history after the backup, never corrupts it.
 
 Migrations run at start (`schema_migration` records them) and only ever add.
 There is no downgrade: take a backup before starting a newer version, and roll
-back by restoring it. A newer database is refused by older code only if the
-version check trips, so do not rely on that.
+back by restoring it. Older code refuses a database with a newer schema
+("newer than this application") rather than guessing, so a forgotten rollback
+fails loudly.
 
 ## Stopping
 
