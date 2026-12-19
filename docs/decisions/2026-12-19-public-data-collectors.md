@@ -1,6 +1,6 @@
 # Collectors and a public showcase organization
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -91,9 +91,9 @@ into the policy file; targets are not changed automatically.
 
 A migration adds `project_source`. Existing databases are otherwise untouched.
 
-## Questions for the user
+## Answers to the questions
 
-1. Is the starting set right, or should anything be swapped?
-2. Hourly polling and 200 commits of backfill: acceptable defaults?
-3. Should a collection error ever be visible on public pages, or only in the
-   Office? Recommendation: only in the Office; public pages show data age.
+The starting set is approved. Hourly polling and 200 commits of backfill are the
+defaults, and both are configurable (`collectors.interval_minutes`,
+`collectors.backfill_commits`). Collection errors appear in the Office only;
+public pages show the age of the data.
