@@ -134,7 +134,7 @@ export val seedExpeditions = fn(d:sqlite.Database, startMs:num):nil {
     })
     make(base("operation-zero-cve", "Operation Zero CVE", "Resolve every high and critical vulnerability across the estate.", "bug") + {
         narrative: "Somewhere in the dependency tree, an old library keeps its secrets.", boss: "The Zero-Day Hydra",
-        goal: 8, categories: ["vulnerability"]
+        goal: 8, categories: ["vulnerability"], rules: ["vulnerability.high", "vulnerability.critical"]
     })
     make(base("operation-spotless", "Operation Spotless", "Resolve critical static analysis findings across the estate.", "bug") + {
         narrative: "Every critical finding fixed is one less thing that wakes someone at night.", boss: "The Swarm",

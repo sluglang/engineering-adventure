@@ -3,6 +3,13 @@ val fs = import("slug.io.fs")
 val policy = import("adventure.policy.policy")
 val version = import("adventure.policy.version")
 
+@test
+export val olderPolicyFilesStillLoadWithTheVulnerabilityDefaults = fn() {
+    val text = "[scoring]\nversion = 1\n[scoring.rules]\n\"dependency.patch\" = 5\n\"dependency.minor\" = 15\n\"dependency.major\" = 50\n\"finding.minor\" = 5\n\"finding.major\" = 20\n\"finding.critical\" = 50\n\"jvm.lts_migration\" = 200\n[jvm]\napproved_lts = 17\n[levels]\nthresholds = [0, 10]\ntitles = [\"A\", \"B\"]\n[dependencies.\"a:b\"]\ntarget = \"1.0.0\"\n"
+    val p = policy.parse(text)
+    test.assertEqual([p.rules["vulnerability.low"], p.rules["vulnerability.moderate"], p.rules["vulnerability.high"], p.rules["vulnerability.critical"]], [10, 25, 75, 150])
+}
+
 @testWith(["3.2.12"], [3, 2, 12], ["31.1-jre"], [31, 1], ["3.0.0-M1"], [3, 0, 0], ["21"], [21], ["x.y"], [0, 0])
 export val parseVersion = fn(text:str):list<num> { version.parse(text) }
 

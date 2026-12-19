@@ -238,13 +238,20 @@ export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num
                 }
                 else if (q.status == "partially_satisfied") { acc }
                 else {
-                    val changed = q.size != cand.size || q.baseXp != price.baseXp || q.current != cand.current
-                        || q.target != cand.target || q.ruleVersion != policy.scoringVersion || q.rule != cand.rule
+                    // A vulnerability quest follows its advisory's severity upwards only: a
+                    // later, lower rating never cuts the reward of a quest in progress.
+                    val severityRank = fn(s:str):num { if (s == "critical") { 4 } else if (s == "high") { 3 } else if (s == "moderate") { 2 } else { 1 } }
+                    val held:Candidate = if (cand.category == "vulnerability" && severityRank(q.size) > severityRank(cand.size)) {
+                        cand + {size: q.size, rule: q.rule, baseXp: rewardFor(policy, q.rule)}
+                    } else { cand }
+                    val price = priced(held)
+                    val changed = q.size != held.size || q.baseXp != price.baseXp || q.current != held.current
+                        || q.target != held.target || q.ruleVersion != policy.scoringVersion || q.rule != held.rule
                         || q.reason != price.reason
                     val wasDormant = q.status == "unverifiable" || q.status == "withdrawn"
                     if (changed || wasDormant) {
                         sqlite.exec(db, "UPDATE opportunity SET size = ?, status = 'available', base_xp = ?, rule = ?, rule_version = ?, current_value = ?, target_value = ?, reason = ?, updated_at = ? WHERE id = ?",
-                            cand.size, price.baseXp, cand.rule, policy.scoringVersion, cand.current, cand.target, price.reason, now, q.id)
+                            held.size, price.baseXp, held.rule, policy.scoringVersion, held.current, held.target, price.reason, now, q.id)
                     }
                     if (wasDormant) { acc + {revived: acc.revived + 1} } else if (changed) { acc + {updated: acc.updated + 1} } else { acc }
                 }
