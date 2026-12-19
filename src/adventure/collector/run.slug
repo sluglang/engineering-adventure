@@ -1,0 +1,60 @@
+val sqlite = import("slug.db.sqlite")
+val {map, filter} = import("slug.std")
+val source = import("adventure.collector.source")
+val build = import("adventure.collector.build")
+val completion = import("adventure.opportunity.completion")
+val policyModule = import("adventure.policy.policy")
+
+/**
+ * Deciding what to collect and when. A source is due when its project has had
+ * no attempt by this collector within the interval, so a failed attempt is
+ * retried after the same interval rather than in a tight loop.
+ */
+export type LastRun = {at: num, succeeded: bool, error: str|nil}
+
+type Row = {finished_at: num, outcome: str, error: str|nil}
+
+val collectorName = "github-maven"
+
+/**
+ * The most recent attempt for a project, across the kinds this collector reads.
+ */
+export val lastRun = fn(db:sqlite.Database, projectId:str):LastRun|nil {
+    val rows = sqlite.query(db, "SELECT finished_at, outcome, error FROM collection_run WHERE project_id = ? AND collector = ? AND origin = 'real' ORDER BY started_at DESC, id DESC LIMIT 1", projectId, collectorName) as list<Row>
+    match rows {
+        [r, ..._] => {at: r.finished_at, succeeded: r.outcome == "succeeded", error: r.error}
+        _ => nil
+    }
+}
+
+export val due = fn(db:sqlite.Database, now:num, intervalMs:num):list<source.Source> {
+    source.all(db) /> filter(fn(s:source.Source):bool {
+        match lastRun(db, s.projectId) {
+            nil => true
+            r => now - r.at >= intervalMs
+        }
+    })
+}
+
+/**
+ * Collects one source and then lets the game react to what was found: quests
+ * are discovered, settled and awarded for the project, exactly as the demo does
+ * after each simulated tick. Nothing here awards by itself; evidence decides.
+ */
+export val collectAndSettle = fn(db:sqlite.Database, s:source.Source, now:num, reader:build.Reader, policy:policyModule.Policy):build.Report {
+    val report = build.collect(db, s, now, reader.fetch, reader.pauseMs)
+    completion.cycle(db, s.projectId, "real", now, policy)
+    report
+}
+
+/**
+ * Collects every due source, one after another, and returns how many it read.
+ */
+export val runDue = fn(db:sqlite.Database, now:num, intervalMs:num, reader:build.Reader, policy:policyModule.Policy):num {
+    val sources = due(db, now, intervalMs)
+    sources /> map(fn(s:source.Source):nil {
+        collectAndSettle(db, s, now, reader, policy)
+        nil
+    })
+    len(sources)
+}

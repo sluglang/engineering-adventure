@@ -1,0 +1,75 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val {map, filter, contains} = import("slug.std")
+val portfolio = import("adventure.domain.portfolio")
+
+/**
+ * Where a project's engineering data is read from. Sources live in the
+ * database and are edited in the Office. Only public GitHub repositories are
+ * supported: the host is fixed in code, and everything that becomes part of an
+ * address is checked against a short list of safe characters, so a source can
+ * name a repository but never another server.
+ */
+export type Source = {id: num, projectId: str, provider: str, repo: str, ref: str, path: str, createdAt: num}
+
+type Row = {id: num, project_id: str, provider: str, repo: str, ref: str, path: str, created_at: num}
+
+val invalid = fn(msg:str):never { throw {type: "collector", msg: msg} }
+
+val toSource = fn(r:Row):Source {
+    {id: r.id, projectId: r.project_id, provider: r.provider, repo: r.repo, ref: r.ref, path: r.path, createdAt: r.created_at}
+}
+
+val safe = fn(text:str, extra:str):bool {
+    len(text) > 0 && len(filter(string.chars(text), fn(c:str):bool {
+        !(string.isLetter(c) || string.isDigit(c) || contains(string.chars(extra), c))
+    })) == 0 && len(string.split(text, "..")) == 1
+}
+
+/**
+ * A repository is `owner/name`; a ref is a branch or tag; a path is a folder
+ * inside the repository (empty for the root).
+ */
+export val validate = fn(repo:str, ref:str, path:str):nil {
+    val parts = string.split(repo, "/")
+    if (len(parts) != 2 || !safe(parts[0], "-_.") || !safe(parts[1], "-_.")) { invalid("a repository is written owner/name") }
+    if (!safe(ref, "-_./")) { invalid("a branch or tag may only use letters, digits and - _ . /") }
+    if (path != "" && !safe(path, "-_./")) { invalid("a folder may only use letters, digits and - _ . /") }
+    if (path != "" && (path[0:1] == "/" || path[len(path) - 1:len(path)] == "/")) { invalid("a folder is written without a leading or trailing slash") }
+    nil
+}
+
+export val add = fn(db:sqlite.Database, projectId:str, repo:str, ref:str, path:str, now:num):Source {
+    validate(repo, ref, path)
+    if (portfolio.findProject(db, projectId) == nil) { invalid("unknown project: $projectId") }
+    val already = sqlite.query(db, "SELECT 1 AS present FROM project_source WHERE project_id = ? AND provider = 'github' AND repo = ? AND ref = ? AND path = ? AND removed_at IS NULL", projectId, repo, ref, path) as list<{present: num}>
+    if (len(already) > 0) { invalid("that source is already set for the project") }
+    sqlite.exec(db, "INSERT INTO project_source (project_id, provider, repo, ref, path, created_at) VALUES (?, 'github', ?, ?, ?, ?)", projectId, repo, ref, path, now)
+    val rows = sqlite.query(db, "SELECT id, project_id, provider, repo, ref, path, created_at FROM project_source WHERE project_id = ? AND repo = ? AND ref = ? AND path = ? AND removed_at IS NULL", projectId, repo, ref, path) as list<Row>
+    toSource(rows[0])
+}
+
+export val remove = fn(db:sqlite.Database, id:num, now:num):bool {
+    sqlite.exec(db, "UPDATE project_source SET removed_at = ? WHERE id = ? AND removed_at IS NULL", now, id) == 1
+}
+
+export val all = fn(db:sqlite.Database):list<Source> {
+    val rows = sqlite.query(db, "SELECT id, project_id, provider, repo, ref, path, created_at FROM project_source WHERE removed_at IS NULL ORDER BY project_id, id") as list<Row>
+    rows /> map(toSource)
+}
+
+export val find = fn(db:sqlite.Database, id:num):Source|nil {
+    val rows = sqlite.query(db, "SELECT id, project_id, provider, repo, ref, path, created_at FROM project_source WHERE id = ? AND removed_at IS NULL", id) as list<Row>
+    match rows {
+        [r, ..._] => toSource(r)
+        _ => nil
+    }
+}
+
+/**
+ * The address of a file in the source, on the one host collectors read from.
+ */
+export val rawUrl = fn(s:Source, file:str):str {
+    val folder = if (s.path == "") { "" } else { s.path + "/" }
+    "https://raw.githubusercontent.com/${s.repo}/${s.ref}/$folder$file"
+}

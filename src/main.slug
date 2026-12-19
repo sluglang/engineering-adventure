@@ -9,6 +9,8 @@ val clock = import("adventure.simulator.clock")
 val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
 val access = import("adventure.admin.access")
+val run = import("adventure.collector.run")
+val web = import("adventure.collector.web")
 
 /**
  * Starts Engineering Adventure: opens and migrates the database, then serves
@@ -56,6 +58,26 @@ val main = fn() {
         }
         spawn { beat() }
         println("Live simulation: one ${cfg("simulator.tick_hours", 6)}h tick every ${liveSeconds}s")
+    }
+
+    // Live mode may read public engineering data on a timer, when switched on.
+    // Each pass collects the sources that are due; a failure is recorded as a
+    // collection run, never allowed to stop the server.
+    if (mode == "live" && cfg("collectors.enabled", false) == true) {
+        val intervalMs = (cfg("collectors.interval_minutes", 60) as num) * 60000
+        val pauseMs = cfg("collectors.pause_ms", 1000) as num
+        val collectLoop = fn():nil {
+            val again = select {
+                recv halt /> fn(_) { false }
+                after 60000 /> fn(_) {
+                    run.runDue(database, time.nowMs(), intervalMs, {fetch: web.get, pauseMs: pauseMs}, policyModule.load(policyModule.configuredPath()))
+                    true
+                }
+            }
+            if (again) { recur() } else { nil }
+        }
+        spawn { collectLoop() }
+        println("Collectors on: every ${cfg("collectors.interval_minutes", 60)} minutes, ${len(run.due(database, time.nowMs(), 0))} source(s)")
     }
 
     // The Game Master's Office opens only with a key; the demo makes one up.

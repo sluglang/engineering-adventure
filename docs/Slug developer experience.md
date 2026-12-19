@@ -231,6 +231,20 @@ throws a struct (`Error {type, msg, code, data, cause}`) while `throw {type:
 language guide says the error is a map; naming the struct case, or one cast that
 accepts both, would avoid a surprise at exactly the place errors are handled.
 
+### 27. `slug.net.fetch` returns only the body, so conditional requests are impossible
+A polite collector wants `If-None-Match`/`ETag` and `Retry-After`, and the status
+and headers of a failed response. `fetch` returns bytes or a `Status {code}` error,
+with no header access and no way to send a header. `slug.os.process` could run
+`curl` directly, but it is only a transitive dependency, and a project may import
+direct dependencies only. An option to send request headers and a result that
+carries the response headers would let collectors cache properly.
+
+### 28. A literal dollar sign in a string needs `\$`
+`"\${name}"` is a placeholder in a POM or shell snippet, but in a Slug string it is
+interpolation, and the error ("unknown name") appears far from the cause when the
+text is a long fixture. `\$` works; a note next to the interpolation rule in the
+language guide would save the search.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

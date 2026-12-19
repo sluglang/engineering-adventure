@@ -1,0 +1,242 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val {map, filter} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val pom = import("adventure.collector.pom")
+val maven = import("adventure.collector.maven")
+val source = import("adventure.collector.source")
+val build = import("adventure.collector.build")
+val run = import("adventure.collector.run")
+val policyModule = import("adventure.policy.policy")
+
+val bootPom = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
+<project xmlns=\"http://maven.apache.org/POM/4.0.0\"
+         xmlns:xsi=\"http://www.w3.org/2001/XMLSchema-instance\"
+         xsi:schemaLocation=\"http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd\">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>org.springframework.boot</groupId>
+    <artifactId>spring-boot-starter-parent</artifactId>
+    <version>4.2.0</version>
+    <relativePath/>
+  </parent>
+  <groupId>org.demo</groupId>
+  <artifactId>petclinic</artifactId>
+  <version>1.0.0</version>
+  <properties>
+    <java.version>17</java.version>
+    <webjars-locator.version>1.1.0</webjars-locator.version>
+    <jackson.minor>15</jackson.minor>
+  </properties>
+  <dependencies>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.webjars</groupId>
+      <artifactId>webjars-locator-lite</artifactId>
+      <version>\${webjars-locator.version}</version>
+    </dependency>
+    <!-- <dependency><groupId>commented</groupId><artifactId>out</artifactId><version>9</version></dependency> -->
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <version>2.\${jackson.minor}.4</version>
+      <exclusions><exclusion><groupId>x</groupId><artifactId>y</artifactId></exclusion></exclusions>
+    </dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-javadoc-plugin</artifactId>
+        <configuration><source>8</source></configuration>
+        <dependencies><dependency><groupId>plugin</groupId><artifactId>dep</artifactId><version>1</version></dependency></dependencies>
+      </plugin>
+    </plugins>
+  </build>
+  <profiles>
+    <profile><id>p</id><dependencies><dependency><groupId>in</groupId><artifactId>profile</artifactId><version>1</version></dependency></dependencies></profile>
+  </profiles>
+</project>"
+
+@test
+export val theScannerReadsCoordinatesPropertiesAndDirectDependenciesOnly = fn() {
+    val p = pom.parse(bootPom)
+    test.assertEqual([p.groupId, p.artifactId, p.version], ["org.demo", "petclinic", "1.0.0"])
+    test.assertEqual((p.parent as pom.Parent).version, "4.2.0")
+    test.assertEqual(p.properties["java.version"], "17")
+    // Comments, plugin dependencies, exclusions and profiles are not project dependencies.
+    test.assertEqual(p.dependencies /> map(fn(d:pom.Dependency):str { d.artifactId }), ["spring-boot-starter-web", "webjars-locator-lite", "jackson-databind"])
+    test.assertEqual(p.dependencies[0].version, nil)
+    // The javadoc plugin's <source> is not the compiler's.
+    test.assertEqual(p.compiler, {})
+}
+
+@test
+export val propertiesAreExpandedAndUnknownOnesAreRefused = fn() {
+    val props = {a: "1", b: "x\${a}y", loop: "\${loop}"}
+    test.assertEqual(pom.expand("v\${b}", props), "vx1y")
+    test.assertEqual(pom.expand("plain", props), "plain")
+    test.assertEqual(pom.expand("\${missing}", props), nil)
+    test.assertEqual(pom.expand("\${loop}", props), nil)
+}
+
+@test
+export val analysisResolvesVersionsAndLeavesParentManagedOnesOut = fn() {
+    val a = maven.analyse(pom.parse(bootPom), [])
+    test.assertEqual(a.dependencies /> map(fn(d:maven.Found):str { "${d.name}=${d.version}" }), [
+        "org.webjars:webjars-locator-lite=1.1.0", "com.fasterxml.jackson.core:jackson-databind=2.15.4"
+    ])
+    test.assertEqual(a.unresolved, ["org.springframework.boot:spring-boot-starter-web"])
+    val j = a.jvm as maven.Jvm
+    test.assertEqual([j.build, j.target, j.runtime, j.inferred], ["17", "17", "17", ["runtime"]])
+    test.assertEqual((a.framework as maven.Framework).version, "4.2.0")
+}
+
+val rootPom = "<project><groupId>org.demo</groupId><artifactId>parent</artifactId><version>2.0</version>
+  <modules><module>core</module><module>web</module></modules>
+  <properties><maven.compiler.source>1.8</maven.compiler.source><maven.compiler.target>1.8</maven.compiler.target><lib>3.1.0</lib></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.lib</groupId><artifactId>managed</artifactId><version>\${lib}</version></dependency>
+    <dependency><groupId>org.bom</groupId><artifactId>bom</artifactId><version>1</version><type>pom</type><scope>import</scope></dependency>
+  </dependencies></dependencyManagement>
+</project>"
+
+val corePom = "<project><parent><groupId>org.demo</groupId><artifactId>parent</artifactId><version>2.0</version></parent><artifactId>core</artifactId>
+  <dependencies><dependency><groupId>org.lib</groupId><artifactId>managed</artifactId></dependency></dependencies></project>"
+
+val webPom = "<project><parent><groupId>org.demo</groupId><artifactId>parent</artifactId><version>2.0</version></parent><artifactId>web</artifactId>
+  <dependencies>
+    <dependency><groupId>org.demo</groupId><artifactId>core</artifactId><version>\${project.version}</version></dependency>
+    <dependency><groupId>org.lib</groupId><artifactId>managed</artifactId><version>9.9</version></dependency>
+    <dependency><groupId>org.range</groupId><artifactId>r</artifactId><version>[1.0,2.0)</version></dependency>
+  </dependencies></project>"
+
+@test
+export val multiModuleProjectsMergeManagementAndSkipTheirOwnModules = fn() {
+    val a = maven.analyse(pom.parse(rootPom), [pom.parse(corePom), pom.parse(webPom)])
+    test.assertEqual(a.files, 3)
+    // core: version from dependencyManagement; web repeats it, but the first wins; own modules are skipped.
+    test.assertEqual(a.dependencies /> map(fn(d:maven.Found):str { "${d.name}=${d.version}" }), ["org.lib:managed=3.1.0"])
+    test.assertEqual(a.unresolved, ["org.range:r"])
+    test.assertEqual([(a.jvm as maven.Jvm).build, (a.jvm as maven.Jvm).target], ["8", "8"])
+    test.assertEqual(a.framework, nil)
+}
+
+@test
+export val javaLevelsAreNormalised = fn() {
+    test.assertEqual([maven.javaLevel("1.8"), maven.javaLevel("17"), maven.javaLevel("1.7"), maven.javaLevel("banana"), maven.javaLevel("")], ["8", "17", "7", nil, nil])
+}
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Spring", 0)
+    p.createProject(d, "petclinic", "Petclinic", "g1", 0)
+    d
+}
+
+val serving = fn(files:map<str, str>):build.Fetch {
+    fn(url:str):build.Fetched {
+        match files[url] {
+            nil => {ok: false, body: "", error: "HTTP 404"}
+            body => {ok: true, body: body, error: ""}
+        }
+    }
+}
+
+val base = "https://raw.githubusercontent.com/org/repo/main/"
+
+@test
+export val sourcesAreValidatedSoOnlyTheFixedHostIsEverRead = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    test.assertThrows(fn() { source.add(d, "petclinic", "evil.example/x/y", "main", "", 1) }, "collector")
+    test.assertThrows(fn() { source.add(d, "petclinic", "org/repo", "main", "../etc", 1) }, "collector")
+    test.assertThrows(fn() { source.add(d, "petclinic", "org/repo", "ma in", "", 1) }, "collector")
+    test.assertThrows(fn() { source.add(d, "petclinic", "org/repo", "main", "/abs", 1) }, "collector")
+    test.assertThrows(fn() { source.add(d, "nope", "org/repo", "main", "", 1) }, "collector")
+    val s = source.add(d, "petclinic", "org/repo", "release/1.x", "services/api", 1)
+    test.assertEqual(source.rawUrl(s, "pom.xml"), "https://raw.githubusercontent.com/org/repo/release/1.x/services/api/pom.xml")
+    test.assertThrows(fn() { source.add(d, "petclinic", "org/repo", "release/1.x", "services/api", 2) }, "collector")
+    test.assertTrue(source.remove(d, s.id, 3))
+    test.assertEqual(source.all(d), [])
+}
+
+@test
+export val collectingRecordsRealObservationsAndRunsAndIsRepeatable = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val fetch = serving({[base + "pom.xml"]: bootPom})
+    val report = build.collect(d, s, 1000, fetch, 0)
+    test.assertEqual([report.files, report.dependencies, report.unresolved, report.jvm, report.failure], [1, 2, 1, "Java 17", nil])
+    val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual(inventory.complete, true)
+    test.assertEqual(inventory.origin, "real")
+    test.assertEqual(observation.latest(d, "petclinic", "dependency_inventory", "simulated"), nil)
+    test.assertEqual((observation.latest(d, "petclinic", "jvm_version", "real") as observation.Observation).payload.build, "17")
+    test.assertEqual((observation.latest(d, "petclinic", "framework_version", "real") as observation.Observation).payload.version, "4.2.0")
+    val runs = sqlite.query(d, "SELECT kind, outcome FROM collection_run ORDER BY id") as list<{kind: str, outcome: str}>
+    test.assertEqual(runs /> map(fn(r:{kind: str, outcome: str}):str { "${r.kind}:${r.outcome}" }), ["dependency_inventory:succeeded", "jvm_version:succeeded", "framework_version:succeeded"])
+    // Collecting the same content at the same time changes nothing.
+    build.collect(d, s, 1000, fetch, 0)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM observation") as list<{n: num}>)[0].n, 3)
+}
+
+@test
+export val modulesAreReadWithinTheLimitAndAMissingOneMakesTheInventoryPartial = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val fetch = serving({[base + "pom.xml"]: rootPom, [base + "core/pom.xml"]: corePom})
+    val report = build.collect(d, s, 1000, fetch, 0)
+    test.assertEqual(report.files, 2)
+    val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual(inventory.complete, false)
+    test.assertEqual(len(inventory.payload.partial as list<str>), 1)
+}
+
+@test
+export val aFailedFetchIsRecordedAndNeverErasesWhatWasKnown = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    build.collect(d, s, 1000, serving({[base + "pom.xml"]: bootPom}), 0)
+    val report = build.collect(d, s, 2000, serving({}), 0)
+    test.assertEqual(report.failure, "pom.xml: HTTP 404")
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).observedAt, 1000)
+    val failed = sqlite.query(d, "SELECT kind, error FROM collection_run WHERE outcome = 'failed' ORDER BY id") as list<{kind: str, error: str}>
+    test.assertEqual(failed /> map(fn(r:{kind: str, error: str}):str { r.kind }), ["dependency_inventory", "jvm_version"])
+}
+
+@test
+export val aPomWithNoJavaVersionRecordsAFailureForThatKindOnly = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val plain = "<project><groupId>g</groupId><artifactId>a</artifactId><version>1</version><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>1.0</version></dependency></dependencies></project>"
+    val report = build.collect(d, s, 1000, serving({[base + "pom.xml"]: plain}), 0)
+    test.assertEqual([report.dependencies, report.jvm], [1, nil])
+    test.assertEqual(observation.latest(d, "petclinic", "jvm_version", "real"), nil)
+    test.assertEqual((sqlite.query(d, "SELECT error FROM collection_run WHERE kind = 'jvm_version'") as list<{error: str}>)[0].error, "the POM declares no Java version")
+}
+
+@test
+export val duenessFollowsTheLastAttemptSoFailuresRetryLaterNotAtOnce = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val hour = 3600000
+    test.assertEqual(run.due(d, 5 * hour, hour) /> map(fn(x:source.Source):num { x.id }), [s.id])
+    test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: serving({}), pauseMs: 0}, policyModule.defaults()), 1)
+    test.assertEqual(run.due(d, 5 * hour + 1000, hour), [])
+    test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, false)
+    test.assertEqual(len(run.due(d, 6 * hour + 5000, hour)), 1)
+    test.assertEqual(run.runDue(d, 6 * hour + 5000, hour, {fetch: serving({[base + "pom.xml"]: bootPom}), pauseMs: 0}, policyModule.defaults()), 1)
+    test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, true)
+}

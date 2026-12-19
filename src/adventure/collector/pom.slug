@@ -1,0 +1,170 @@
+val string = import("slug.string")
+val {map, filter, reduce, contains} = import("slug.std")
+
+/**
+ * A reader for the parts of a Maven `pom.xml` the collectors need: the
+ * project's own coordinates and parent, its properties, direct dependencies,
+ * dependency management, modules and compiler settings. There is no XML clutch,
+ * so this is a small tag scanner. It ignores comments, processing
+ * instructions and attributes; it reads only the paths it knows, so anything
+ * else (profiles, plugin dependencies, exclusions) is left alone rather than
+ * misread. It never guesses: a version it cannot resolve is reported as
+ * unresolved and the caller decides what that means.
+ */
+export type Dependency = {groupId: str, artifactId: str, version: str|nil, scope: str|nil, kind: str|nil}
+
+export type Parent = {groupId: str, artifactId: str, version: str}
+
+export type Pom = {
+    groupId: str|nil, artifactId: str|nil, version: str|nil, parent: Parent|nil,
+    properties: map<str, str>, dependencies: list<Dependency>, managed: list<Dependency>,
+    modules: list<str>, compiler: map<str, str>
+}
+
+type Expanding = {text: str, ok: bool}
+
+type Plugin = {artifactId: str, configuration: map<str, str>}
+
+type Scan = {
+    path: list<str>, top: map<str, str>, parent: map<str, str>, properties: map<str, str>,
+    dependencies: list<Dependency>, managed: list<Dependency>, modules: list<str>,
+    fields: map<str, str>|nil, plugin: Plugin|nil, compiler: map<str, str>
+}
+
+val withoutComments = fn(text:str):str {
+    val pieces = string.split(text, "<!--")
+    val kept = pieces[1:len(pieces)] /> map(fn(piece:str):str {
+        val after = string.split(piece, "-->")
+        string.join(after[1:len(after)], "-->")
+    })
+    string.join([pieces[0]] + kept, "")
+}
+
+val nameOf = fn(tag:str):str {
+    string.split(string.split(string.split(string.split(string.trim(tag), " ")[0], "\n")[0], "\t")[0], "\r")[0]
+}
+
+val startsWith = fn(text:str, prefix:str):bool { len(text) >= len(prefix) && text[0:len(prefix)] == prefix }
+
+val endsWith = fn(text:str, suffix:str):bool { len(text) >= len(suffix) && text[len(text) - len(suffix):len(text)] == suffix }
+
+val pathIs = fn(path:list<str>, expected:list<str>):bool {
+    len(path) == len(expected) && len(filter(range(len(path)), fn(i:num):bool { path[i] != expected[i] })) == 0
+}
+
+val range = fn(n:num):list<num> {
+    val go = fn(i:num, acc:list<num>):list<num> { if (i >= n) { acc } else { recur(i + 1, acc :+ i) } }
+    go(0, [])
+}
+
+val dependencyRoots:list<list<str>> = [
+    ["project", "dependencies", "dependency"],
+    ["project", "dependencyManagement", "dependencies", "dependency"]
+]
+
+val field = fn(fields:map<str, str>, name:str):str|nil { fields[name] }
+
+val finishDependency = fn(s:Scan):Scan {
+    match s.fields {
+        nil => s
+        f => {
+            val group = field(f, "groupId")
+            val artifact = field(f, "artifactId")
+            if (group == nil || artifact == nil) { s + {fields: nil} }
+            else {
+                val made:Dependency = {groupId: group as str, artifactId: artifact as str, version: field(f, "version"), scope: field(f, "scope"), kind: field(f, "type")}
+                if (len(s.path) == 3) { s + {dependencies: s.dependencies :+ made, fields: nil} }
+                else { s + {managed: s.managed :+ made, fields: nil} }
+            }
+        }
+    }
+}
+
+val opened = fn(s:Scan, name:str, text:str):Scan {
+    val path = s.path :+ name
+    val here = s + {path: path}
+    val isDependencyRoot = len(filter(dependencyRoots, fn(r:list<str>):bool { pathIs(path, r) })) > 0
+    if (isDependencyRoot) { here + {fields: {}} }
+    else if (pathIs(path, ["project", "build", "plugins", "plugin"]) || pathIs(path, ["project", "build", "pluginManagement", "plugins", "plugin"])) {
+        here + {plugin: {artifactId: "", configuration: {}}}
+    }
+    else if (text == "") { here }
+    else if (len(path) == 2 && path[0] == "project" && contains(["groupId", "artifactId", "version"], name)) { here + {top: s.top + {[name]: text}} }
+    else if (len(path) == 3 && path[0] == "project" && path[1] == "parent") { here + {parent: s.parent + {[name]: text}} }
+    else if (len(path) == 3 && path[0] == "project" && path[1] == "properties") { here + {properties: s.properties + {[name]: text}} }
+    else if (pathIs(path, ["project", "modules", "module"])) { here + {modules: s.modules :+ text} }
+    else if (s.fields != nil && len(path) >= 2 && len(filter(dependencyRoots, fn(r:list<str>):bool { len(path) == len(r) + 1 && pathIs(path[0:len(r)], r) })) > 0) {
+        here + {fields: (s.fields as map<str, str>) + {[name]: text}}
+    }
+    else if (s.plugin != nil && name == "artifactId" && len(path) >= 2 && path[len(path) - 2] == "plugin") {
+        here + {plugin: (s.plugin as Plugin) + {artifactId: text}}
+    }
+    else if (s.plugin != nil && len(path) >= 3 && path[len(path) - 2] == "configuration" && path[len(path) - 3] == "plugin") {
+        here + {plugin: (s.plugin as Plugin) + {configuration: (s.plugin as Plugin).configuration + {[name]: text}}}
+    }
+    else { here }
+}
+
+val closed = fn(s:Scan, name:str):Scan {
+    val finished = if (len(s.path) > 0 && s.path[len(s.path) - 1] == "dependency" && s.fields != nil) { finishDependency(s) }
+        else if (len(s.path) > 0 && s.path[len(s.path) - 1] == "plugin" && s.plugin != nil) {
+            val p = s.plugin as Plugin
+            if (p.artifactId == "maven-compiler-plugin") { s + {plugin: nil, compiler: s.compiler + p.configuration} } else { s + {plugin: nil} }
+        }
+        else { s }
+    finished + {path: if (len(finished.path) > 0) { finished.path[0:len(finished.path) - 1] } else { [] }}
+}
+
+val step = fn(s:Scan, piece:str):Scan {
+    val cut = string.split(piece, ">")
+    if (len(cut) < 2) { return s }
+    val tag = cut[0]
+    val rest = string.trim(string.join(cut[1:len(cut)], ">"))
+    if (startsWith(tag, "?") || startsWith(tag, "!")) { s }
+    else if (startsWith(tag, "/")) { closed(s, nameOf(string.trim(tag)[1:len(string.trim(tag))])) }
+    else if (endsWith(string.trim(tag), "/")) { s }
+    else { opened(s, nameOf(tag), rest) }
+}
+
+/**
+ * Reads a POM. Text that is not a POM yields an empty one.
+ */
+export val parse = fn(text:str):Pom {
+    val pieces = string.split(withoutComments(text), "<")
+    val start:Scan = {
+        path: [], top: {}, parent: {}, properties: {}, dependencies: [], managed: [], modules: [], fields: nil, plugin: nil, compiler: {}
+    }
+    val scanned = pieces[1:len(pieces)] /> reduce(start, step)
+    val parent:Parent|nil = if (scanned.parent["groupId"] != nil && scanned.parent["artifactId"] != nil && scanned.parent["version"] != nil) {
+        {groupId: scanned.parent["groupId"] as str, artifactId: scanned.parent["artifactId"] as str, version: scanned.parent["version"] as str}
+    } else { nil }
+    {
+        groupId: scanned.top["groupId"], artifactId: scanned.top["artifactId"], version: scanned.top["version"], parent: parent,
+        properties: scanned.properties, dependencies: scanned.dependencies, managed: scanned.managed,
+        modules: scanned.modules, compiler: scanned.compiler
+    }
+}
+
+/**
+ * Replaces every `${name}` using `properties`, which may refer to each other.
+ * Nil when a placeholder has no value (or the references loop), because a
+ * guessed version is worse than none.
+ */
+export val expand = fn(text:str, properties:map<str, str>):str|nil {
+    val go = fn(current:str, depth:num):str|nil {
+        if (depth > 8) { return nil }
+        val parts = string.split(current, "\${")
+        if (len(parts) == 1) { return current }
+        val start:Expanding = {text: parts[0], ok: true}
+        val rebuilt = parts[1:len(parts)] /> reduce(start, fn(acc:Expanding, part:str):Expanding {
+            if (!acc.ok) { return acc }
+            val close = string.split(part, "}")
+            val key = close[0]
+            val value = properties[key]
+            if (value == nil || len(close) < 2) { {text: acc.text, ok: false} }
+            else { {text: acc.text + (value as str) + string.join(close[1:len(close)], "}"), ok: true} }
+        })
+        if (!rebuilt.ok) { nil } else { recur(rebuilt.text, depth + 1) }
+    }
+    go(text, 0)
+}

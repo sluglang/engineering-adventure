@@ -1,0 +1,131 @@
+val time = import("slug.time")
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val string = import("slug.string")
+val {map, filter, reduce} = import("slug.std")
+val observation = import("adventure.intelligence.observation")
+val collection = import("adventure.intelligence.collection")
+val pom = import("adventure.collector.pom")
+val maven = import("adventure.collector.maven")
+val source = import("adventure.collector.source")
+
+/**
+ * The build-file collector: reads a project's Maven POM (and the POMs of its
+ * modules) from a public repository and records what they say as `real`
+ * observations. Every attempt is recorded as a collection run, so a failure is
+ * visible and never mistaken for "nothing changed"; a failed run leaves earlier
+ * observations alone.
+ *
+ * Reading is polite by construction: one file at a time, a pause between
+ * requests, a hard limit on how many module files are read, and a size limit on
+ * each. The `fetch` function is passed in so tests never touch the network.
+ */
+export type Fetched = {ok: bool, body: str, error: str}
+
+export type Fetch = fn<Fetched, str>
+
+/**
+ * How a collection reads the network: the fetch function and the pause between
+ * requests. Tests pass a fake; the application passes the real one.
+ */
+export type Reader = {fetch: Fetch, pauseMs: num}
+
+export type Report = {source: source.Source, files: num, dependencies: num, unresolved: num, jvm: str|nil, failure: str|nil}
+
+val collectorName = "github-maven"
+
+/**
+ * The most POM files read for one source, the root included (`collectors.max_files`).
+ */
+export val maxFiles = fn():num { cfg("collectors.max_files", 60) as num }
+
+type Reading = {poms: list<pom.Pom>, failed: list<str>, queue: list<str>, reads: num}
+
+val fail = fn(db:sqlite.Database, s:source.Source, kinds:list<str>, startedAt:num, message:str):nil {
+    kinds /> map(fn(kind:str):nil {
+        collection.recordFailure(db, s.projectId, collectorName, kind, "real", startedAt, startedAt, message)
+        nil
+    })
+    nil
+}
+
+/**
+ * Reads the root POM and then the modules it names, breadth first, within the limit.
+ */
+val readAll = fn(s:source.Source, fetch:Fetch, pauseMs:num):Reading {
+    val one = fn(r:Reading, file:str):Reading {
+        time.sleepMs(pauseMs)
+        val got = fetch(source.rawUrl(s, file))
+        if (!got.ok) { return r + {failed: r.failed :+ "$file: ${got.error}", reads: r.reads + 1} }
+        val parsed = pom.parse(got.body)
+        val folder = if (len(string.split(file, "/")) > 1) { string.join(string.split(file, "/")[0:len(string.split(file, "/")) - 1], "/") + "/" } else { "" }
+        val more = parsed.modules /> map(fn(m:str):str { folder + m + "/pom.xml" })
+        r + {poms: r.poms :+ parsed, queue: r.queue + more, reads: r.reads + 1}
+    }
+    val limit = maxFiles()
+    val loop = fn(r:Reading):Reading {
+        if (len(r.queue) == 0 || r.reads >= limit) { r }
+        else {
+            val next = r.queue[0]
+            recur(one(r + {queue: r.queue[1:len(r.queue)]}, next))
+        }
+    }
+    val first = one({poms: [], failed: [], queue: [], reads: 0}, "pom.xml")
+    loop(first)
+}
+
+/**
+ * Collects once for a source at `now`.
+ */
+export val collect = fn(db:sqlite.Database, s:source.Source, now:num, fetch:Fetch, pauseMs:num = 1000):Report {
+    val reading = readAll(s, fetch, pauseMs)
+    val finishedAt = now + 1
+    if (len(reading.poms) == 0) {
+        val why = if (len(reading.failed) > 0) { reading.failed[0] } else { "no pom.xml found" }
+        fail(db, s, ["dependency_inventory", "jvm_version"], now, why)
+        return {source: s, files: 0, dependencies: 0, unresolved: 0, jvm: nil, failure: why}
+    }
+    val root = reading.poms[0]
+    val analysis = maven.analyse(root, reading.poms[1:len(reading.poms)])
+    // A module file that could not be read leaves the inventory partial.
+    val complete = len(reading.failed) == 0 && len(reading.queue) == 0
+    val inventory:map<str, json.Json> = {
+        dependencies: analysis.dependencies as json.Json, unresolved: analysis.unresolved as json.Json,
+        files: analysis.files, partial: if (complete) { [] } else { reading.failed + (if (len(reading.queue) > 0) { ["module limit reached"] } else { [] }) }
+    }
+    observation.ingest(db, {
+        projectId: s.projectId, collector: collectorName, kind: "dependency_inventory", origin: "real",
+        observedAt: now, collectedAt: finishedAt, revision: nil, complete: complete, payload: inventory
+    })
+    collection.recordSuccess(db, s.projectId, collectorName, "dependency_inventory", "real", now, finishedAt)
+    val jvmText:str|nil = match analysis.jvm {
+        nil => {
+            fail(db, s, ["jvm_version"], now, "the POM declares no Java version")
+            nil
+        }
+        j => {
+            observation.ingest(db, {
+                projectId: s.projectId, collector: collectorName, kind: "jvm_version", origin: "real",
+                observedAt: now, collectedAt: finishedAt, revision: nil, complete: true,
+                payload: {build: j.build, target: j.target, runtime: j.runtime, inferred: j.inferred as json.Json}
+            })
+            collection.recordSuccess(db, s.projectId, collectorName, "jvm_version", "real", now, finishedAt)
+            "Java ${j.build}"
+        }
+    }
+    match analysis.framework {
+        nil => nil
+        f => {
+            observation.ingest(db, {
+                projectId: s.projectId, collector: collectorName, kind: "framework_version", origin: "real",
+                observedAt: now, collectedAt: finishedAt, revision: nil, complete: true, payload: {name: f.name, version: f.version}
+            })
+            collection.recordSuccess(db, s.projectId, collectorName, "framework_version", "real", now, finishedAt)
+            nil
+        }
+    }
+    {
+        source: s, files: analysis.files, dependencies: len(analysis.dependencies), unresolved: len(analysis.unresolved),
+        jvm: jvmText, failure: nil
+    }
+}

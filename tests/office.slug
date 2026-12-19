@@ -13,6 +13,9 @@ val seasons = import("adventure.game.season")
 val people = import("adventure.domain.people")
 val expedition = import("adventure.game.expedition")
 val obs = import("adventure.intelligence.observation")
+val build = import("adventure.collector.build")
+val source = import("adventure.collector.source")
+val time = import("slug.time")
 val json = import("slug.fmt.json")
 
 val key = "0123456789abcdef0123456789abcdef"
@@ -43,8 +46,8 @@ val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), 
 type Entry = {handle: http.Handler, cookie: str, csrf: str}
 
 // Signs in and reads the CSRF token back from the page.
-val enter = fn(d:sqlite.Database):Entry {
-    val h = app.handler(d, app.liveMode, settings)
+val enter = fn(d:sqlite.Database, reader:build.Reader = {fetch: fn(url:str):build.Fetched { {ok: false, body: "", error: "no network in tests"} }, pauseMs: 0}):Entry {
+    val h = app.handler(d, app.liveMode, settings, reader)
     val r = send(h, "POST", "/admin/login", "", "name=Morgan&key=$key")
     test.assertEqual(r.status, 303)
     val cookie = str.split(r.headers["set-cookie"] ?? "", ";")[0]
@@ -326,4 +329,35 @@ export val advisoryDetailsAreOnlyInTheOffice = fn() {
     val office = send(e.handle, "GET", "/admin/vulnerabilities", e.cookie)
     test.assertEqual(office.status, 200)
     test.assertTrue(has(office.body, "SECRET-ID-1") && has(office.body, "details here") && has(office.body, "1.1"))
+}
+
+@test
+export val sourcesAreAddedCollectedAndRemovedWithoutTouchingTheNetwork = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val asked:list<str> = []
+    val pom = "<project><groupId>g</groupId><artifactId>a</artifactId><version>1</version><properties><java.version>21</java.version></properties><dependencies><dependency><groupId>x</groupId><artifactId>y</artifactId><version>1.0</version></dependency></dependencies></project>"
+    val reader:build.Reader = {
+        fetch: fn(url:str):build.Fetched {
+            if (url == "https://raw.githubusercontent.com/org/repo/main/pom.xml") { {ok: true, body: pom, error: ""} } else { {ok: false, body: "", error: "HTTP 404"} }
+        },
+        pauseMs: 0
+    }
+    val e = enter(d, reader)
+    test.assertEqual(send(e.handle, "GET", "/admin/sources", e.cookie).status, 200)
+    test.assertEqual(post(e, "/admin/sources", "project=p1&repo=evil.example%2Fx%2Fy&ref=main&path=").status, 400)
+    test.assertEqual(post(e, "/admin/sources", "project=p1&repo=org%2Frepo&ref=&path=").headers["location"], "/admin/sources?done=source-added")
+    test.assertEqual(post(e, "/admin/sources", "project=p1&repo=org%2Frepo&ref=main&path=").status, 400)
+    val id = source.all(d)[0].id
+    test.assertEqual(source.all(d)[0].ref, "main")
+    test.assertEqual(post(e, "/admin/sources/collect", "id=$id").status, 303)
+    time.sleepMs(200)
+    val seen = obs.latest(d, "p1", "jvm_version", "real")
+    test.assertEqual((seen as obs.Observation).payload.build, "21")
+    test.assertTrue(has(send(e.handle, "GET", "/admin/sources", e.cookie).body, "just now") || has(send(e.handle, "GET", "/admin/sources", e.cookie).body, "ago"))
+    test.assertEqual(post(e, "/admin/sources/remove", "id=$id").status, 303)
+    test.assertEqual(source.all(d), [])
+    test.assertEqual(post(e, "/admin/sources/remove", "id=$id").status, 400)
+    val log = send(e.handle, "GET", "/admin/audit", e.cookie).body
+    test.assertTrue(has(log, "source.add") && has(log, "source.collect") && has(log, "source.remove"))
 }

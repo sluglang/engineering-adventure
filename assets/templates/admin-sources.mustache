@@ -1,0 +1,22 @@
+      {{{header}}}
+      <section class="card" aria-labelledby="new-title">
+        <h2 id="new-title" class="headline-sm">Add a source</h2>
+        <p class="body-sm muted">Public GitHub repositories only. Collectors read the build files (Maven <code>pom.xml</code>) and nothing else, one file at a time, and never write anywhere. {{^enabled}}Collectors are switched off (<code>collectors.enabled</code>), so sources are read only when you press Collect now.{{/enabled}}{{#enabled}}Collectors are on and read each source on a schedule.{{/enabled}}</p>
+        <form class="stack" method="post" action="/admin/sources">
+          <input type="hidden" name="csrf" value="{{csrf}}">
+          <label>Project <select name="project" required>{{#projectOptions}}<option value="{{value}}">{{label}}</option>{{/projectOptions}}</select></label>
+          <label>Repository (owner/name) <input type="text" name="repo" placeholder="spring-projects/spring-petclinic" required maxlength="120"></label>
+          <label>Branch or tag <input type="text" name="ref" placeholder="main" maxlength="80"></label>
+          <label>Folder (optional, for a project inside a larger repository) <input type="text" name="path" maxlength="120"></label>
+          <button class="btn primary" type="submit">Add source</button>
+        </form>
+      </section>
+      <section class="card" aria-labelledby="list-title">
+        <h2 id="list-title" class="headline-sm">Sources</h2>
+        {{#hasSources}}<div class="table-wrap"><table><thead><tr><th>Project</th><th>Repository</th><th>Branch</th><th>Folder</th><th>Last read</th><th></th></tr></thead><tbody>
+          {{#sources}}<tr><td>{{project}}</td><td>{{repo}}</td><td>{{ref}}</td><td>{{folder}}</td><td>{{last}}{{#problem}}<br><span class="body-sm muted">{{problem}}</span>{{/problem}}</td>
+            <td><form method="post" action="/admin/sources/collect"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}"><button class="btn secondary" type="submit">Collect now</button></form>
+                <form method="post" action="/admin/sources/remove"><input type="hidden" name="csrf" value="{{csrf}}"><input type="hidden" name="id" value="{{id}}"><button class="btn secondary" type="submit">Remove</button></form></td></tr>{{/sources}}
+        </tbody></table></div>{{/hasSources}}
+        {{^hasSources}}<p class="muted">No sources yet.</p>{{/hasSources}}
+      </section>

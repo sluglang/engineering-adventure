@@ -15,6 +15,9 @@ val promotion = import("adventure.game.promotion")
 val scope = import("adventure.game.scope")
 val expedition = import("adventure.game.expedition")
 val achievement = import("adventure.game.achievement")
+val source = import("adventure.collector.source")
+val build = import("adventure.collector.build")
+val run = import("adventure.collector.run")
 val policyModule = import("adventure.policy.policy")
 
 /**
@@ -301,6 +304,39 @@ export val reinstateProject = fn(db:sqlite.Database, id:str, by:By):nil {
         portfolio.reinstateProject(x, id)
         audit.record(x, by.actor, "project.reinstate", id, {}, by.wall)
     })
+}
+
+// Data sources
+
+export val addSource = fn(db:sqlite.Database, projectId:str, repo:str, ref:str, path:str, by:By):source.Source {
+    atomic.atomically(db, fn(x:sqlite.Database):source.Source {
+        val made = source.add(x, projectId, repo, if (ref == "") { "main" } else { ref }, path, by.now)
+        audit.record(x, by.actor, "source.add", projectId, {repo: made.repo, ref: made.ref, path: made.path}, by.wall)
+        made
+    })
+}
+
+export val removeSource = fn(db:sqlite.Database, id:num, by:By):nil {
+    atomic.atomically(db, fn(x:sqlite.Database):nil {
+        val s = source.find(x, id)
+        if (s == nil) { invalid("no such source") }
+        source.remove(x, id, by.now)
+        audit.record(x, by.actor, "source.remove", (s as source.Source).projectId, {repo: (s as source.Source).repo}, by.wall)
+    })
+}
+
+/**
+ * Starts a collection for one source in the background and returns at once,
+ * since reading a large repository takes a while. The outcome appears as a
+ * collection run, like every scheduled one.
+ */
+export val collectNow = fn(db:sqlite.Database, id:num, reader:build.Reader, by:By):nil {
+    val s = source.find(db, id)
+    if (s == nil) { invalid("no such source") }
+    audit.record(db, by.actor, "source.collect", (s as source.Source).projectId, {repo: (s as source.Source).repo}, by.wall)
+    val policy = policyModule.load(policyModule.configuredPath())
+    spawn { run.collectAndSettle(db, s as source.Source, by.now, reader, policy) }
+    nil
 }
 
 // People

@@ -1,0 +1,121 @@
+val string = import("slug.string")
+val {map, filter, reduce, contains} = import("slug.std")
+val pom = import("adventure.collector.pom")
+
+/**
+ * What a project's Maven build files say, as the facts the engine reads:
+ * direct dependencies with an effective version, the Java level, and the
+ * framework parent. See docs/decisions/2026-12-19-public-data-collectors.md.
+ *
+ * A dependency whose version is inherited from a parent or a BOM has no
+ * version in the files, so it is listed as `unresolved` and never as a
+ * dependency: the project then has no quest for it, which understates what
+ * could be done but never invents anything.
+ */
+export type Found = {name: str, version: str, direct: bool}
+
+export type Jvm = {build: str, target: str, runtime: str, inferred: list<str>}
+
+export type Framework = {name: str, version: str}
+
+export type Analysis = {
+    dependencies: list<Found>, unresolved: list<str>, jvm: Jvm|nil, framework: Framework|nil, files: num
+}
+
+type Gathered = {found: list<Found>, unresolved: list<str>, seen: list<str>}
+
+val effectiveProperties = fn(root:pom.Pom, others:list<pom.Pom>):map<str, str> {
+    val own = others /> reduce(root.properties, fn(acc:map<str, str>, p:pom.Pom):map<str, str> { acc + p.properties })
+    val version = root.version ?? (match root.parent { nil => ""; p => p.version })
+    val group = root.groupId ?? (match root.parent { nil => ""; p => p.groupId })
+    val builtin:map<str, str> = {
+        "project.version": version, "version": version, "project.groupId": group, "groupId": group,
+        "project.artifactId": root.artifactId ?? "", "project.parent.version": match root.parent { nil => ""; p => p.version },
+        "parent.version": match root.parent { nil => ""; p => p.version },
+        "project.parent.groupId": match root.parent { nil => ""; p => p.groupId }
+    }
+    builtin + own
+}
+
+val expandedGroup = fn(group:str, properties:map<str, str>):str { pom.expand(group, properties) ?? group }
+
+val nameOf = fn(group:str, artifact:str):str { "$group:$artifact" }
+
+val usable = fn(version:str):bool {
+    len(version) > 0 && !contains(["[", "(", ","], version[0:1]) && len(string.split(version, ",")) == 1
+        && version != "LATEST" && version != "RELEASE"
+}
+
+/**
+ * The digits of a Java level: "1.8" and "8" are Java 8.
+ */
+export val javaLevel = fn(text:str):str|nil {
+    val t = string.trim(text)
+    val level = if (len(t) > 2 && t[0:2] == "1.") { t[2:len(t)] } else { t }
+    if (len(level) > 0 && string.toInt(level) != nil && (string.toInt(level) ?? 0) >= 5) { level } else { nil }
+}
+
+val firstLevel = fn(candidates:list<str|nil>, properties:map<str, str>):str|nil {
+    val levels = candidates /> map(fn(c:str|nil):str|nil {
+        if (c == nil) { return nil }
+        match pom.expand(c as str, properties) {
+            nil => nil
+            text => javaLevel(text)
+        }
+    }) /> filter(fn(l:str|nil):bool { l != nil })
+    if (len(levels) == 0) { nil } else { levels[0] }
+}
+
+/**
+ * The Java level the POM declares. The runtime is not in a POM, so it is taken
+ * to be the build level and the answer says so, rather than claiming it was seen.
+ */
+val jvmOf = fn(root:pom.Pom, properties:map<str, str>):Jvm|nil {
+    val p = properties
+    val c = root.compiler
+    val build = firstLevel([p["java.version"], c["release"], p["maven.compiler.release"], p["java.release"], c["source"], p["maven.compiler.source"]], p)
+    val target = firstLevel([c["release"], p["maven.compiler.release"], p["java.release"], c["target"], p["maven.compiler.target"], p["java.version"], c["source"], p["maven.compiler.source"]], p)
+    if (build == nil && target == nil) { return nil }
+    val b = (build ?? target) as str
+    val t = (target ?? build) as str
+    {build: b, target: t, runtime: b, inferred: ["runtime"]}
+}
+
+val frameworkOf = fn(root:pom.Pom):Framework|nil {
+    match root.parent {
+        nil => nil
+        p => if (p.artifactId == "spring-boot-starter-parent") { {name: "spring-boot", version: p.version} } else { nil }
+    }
+}
+
+/**
+ * Combines the root POM with the POMs of its modules. A dependency on one of the
+ * project's own modules is not a dependency to upgrade and is left out.
+ */
+export val analyse = fn(root:pom.Pom, modules:list<pom.Pom>):Analysis {
+    val everyPom = [root] + modules
+    val properties = effectiveProperties(root, modules)
+    val group = properties["project.groupId"] ?? ""
+    val internal = everyPom /> map(fn(p:pom.Pom):str { nameOf(p.groupId ?? group, p.artifactId ?? "") })
+    val managed = everyPom /> reduce({}, fn(acc:map<str, str>, p:pom.Pom):map<str, str> {
+        p.managed /> reduce(acc, fn(m:map<str, str>, d:pom.Dependency):map<str, str> {
+            val version = match d.version { nil => nil; v => pom.expand(v, properties) }
+            if (version == nil || d.scope == "import") { m } else { m + {[nameOf(expandedGroup(d.groupId, properties), d.artifactId)]: version as str} }
+        })
+    })
+    val start:Gathered = {found: [], unresolved: [], seen: []}
+    val gathered = everyPom /> reduce(start, fn(acc:Gathered, p:pom.Pom):Gathered {
+        p.dependencies /> reduce(acc, fn(g:Gathered, d:pom.Dependency):Gathered {
+            val name = nameOf(expandedGroup(d.groupId, properties), d.artifactId)
+            if (contains(g.seen, name) || contains(internal, name)) { return g }
+            val declared = match d.version { nil => nil; v => pom.expand(v, properties) }
+            val effective = declared ?? managed[name]
+            if (effective == nil || !usable(effective as str)) { g + {unresolved: g.unresolved :+ name, seen: g.seen :+ name} }
+            else { g + {found: g.found :+ {name: name, version: effective as str, direct: true}, seen: g.seen :+ name} }
+        })
+    })
+    {
+        dependencies: gathered.found, unresolved: gathered.unresolved,
+        jvm: jvmOf(root, properties), framework: frameworkOf(root), files: len(everyPom)
+    }
+}

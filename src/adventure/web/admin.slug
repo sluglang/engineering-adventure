@@ -16,6 +16,9 @@ val observation = import("adventure.intelligence.observation")
 val applicability = import("adventure.intelligence.applicability")
 val board = import("adventure.opportunity.board")
 val evidence = import("adventure.opportunity.evidence")
+val build = import("adventure.collector.build")
+val source = import("adventure.collector.source")
+val run = import("adventure.collector.run")
 val season = import("adventure.game.season")
 val promotion = import("adventure.game.promotion")
 val expedition = import("adventure.game.expedition")
@@ -58,7 +61,7 @@ val tokenIn = fn(request:http.Request):str {
     }
 }
 
-type Office = {db: sqlite.Database, settings: access.Settings, dataMode: str, context: fn<pages.Ctx>}
+type Office = {db: sqlite.Database, settings: access.Settings, dataMode: str, context: fn<pages.Ctx>, reader: build.Reader}
 
 type Visit = {session: access.Session, ctx: pages.Ctx, token: str}
 
@@ -75,7 +78,7 @@ val notices:map<str, str> = {
     "season": "Season created.", "closed": "Season closed.",
     "declared": "Declared not applicable.", "cleared": "Declaration cleared.",
     "adjusted": "Correction recorded.", "dismissed": "Quest dismissed.",
-    "launched": "Expedition published.", "guild-added": "Guild added.", "guild-saved": "Guild saved.", "guild-retired": "Guild retired.", "guild-reinstated": "Guild reinstated.",
+    "launched": "Expedition published.", "source-added": "Source added.", "source-removed": "Source removed.", "collecting": "Collection started. Refresh in a moment to see the result.", "guild-added": "Guild added.", "guild-saved": "Guild saved.", "guild-retired": "Guild retired.", "guild-reinstated": "Guild reinstated.",
     "project-added": "Project added.", "project-saved": "Project saved.", "project-retired": "Project retired; its open quests were withdrawn.", "project-reinstated": "Project reinstated.", "transferred": "Project transferred.", "stood-down": "Expedition cancelled.",
     "added": "Person added.", "edited": "Person updated.", "moved": "Person moved.",
     "visibility": "Choices saved.", "retired": "Person retired."
@@ -87,6 +90,7 @@ val sections:list<{key: str, href: str, label: str, note: str}> = [
     {key: "expeditions", href: "/admin/expeditions", label: "Expeditions", note: "Launch and cancel campaigns, with a preview"},
     {key: "portfolio", href: "/admin/portfolio", label: "Guilds and projects", note: "Add, edit, transfer and retire guilds and projects"},
     {key: "vulnerabilities", href: "/admin/vulnerabilities", label: "Vulnerabilities", note: "Advisory details behind the open vulnerability quests"},
+    {key: "sources", href: "/admin/sources", label: "Data sources", note: "Public repositories each project is read from, and when they were last read"},
     {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
     {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
     {key: "people", href: "/admin/people", label: "People", note: "Add people, move them between guilds, record their honour choices"},
@@ -317,6 +321,25 @@ val vulnerabilitiesPage = fn(office:Office, visit:Visit, notice:str, error:str):
     render(office, visit, "vulnerabilities", "Vulnerabilities", "admin-vulnerabilities", {hasRows: len(rows) > 0, rows: rows}, notice, error)
 }
 
+val sourcesPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val db = office.db
+    val projects = sqlite.query(db, "SELECT id, name FROM project WHERE retired_at IS NULL ORDER BY name") as list<ProjectRow>
+    val rows:list<any> = source.all(db) /> map(fn(s:source.Source):any {
+        val last = run.lastRun(db, s.projectId)
+        {
+            id: s.id, project: match portfolio.findProject(db, s.projectId) { nil => s.projectId; p => p.name }, repo: s.repo, ref: s.ref,
+            folder: if (s.path == "") { "(root)" } else { s.path }, csrf: visit.session.csrf,
+            last: match last { nil => "never read"; l => "${format.ago(visit.ctx.now, l.at)}${if (l.succeeded) { "" } else { ", failed" }}" },
+            problem: match last { nil => ""; l => l.error ?? "" }
+        }
+    })
+    render(office, visit, "sources", "Data sources", "admin-sources", {
+        projectOptions: projects /> map(fn(p:ProjectRow):any { {value: p.id, label: p.name} }),
+        hasSources: len(rows) > 0, sources: rows,
+        enabled: cfg("collectors.enabled", false) == true
+    }, notice, error)
+}
+
 val seasonsPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
     val rows:list<any> = season.list(office.db) /> map(fn(s:season.Season):any {
         {
@@ -402,7 +425,7 @@ val auditPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answe
  * The domain errors a form can cause; anything else is a real failure and is
  * allowed to propagate.
  */
-val expected:list<str> = ["admin", "promotion", "season", "applicability", "ledger", "domain", "expedition"]
+val expected:list<str> = ["admin", "promotion", "season", "applicability", "ledger", "domain", "expedition", "collector"]
 
 val refusalOf = fn(work:fn<any|nil>):str {
     defer onerror(e) {
@@ -451,8 +474,8 @@ val login = fn(office:Office, error:str):http.Answer {
 /**
  * The routes of an open Office.
  */
-export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:str, context:fn<pages.Ctx>):list<http.Route> {
-    val office:Office = {db: db, settings: settings, dataMode: dataMode, context: context}
+export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:str, context:fn<pages.Ctx>, reader:build.Reader):list<http.Route> {
+    val office:Office = {db: db, settings: settings, dataMode: dataMode, context: context, reader: reader}
     val finish = fn(visit:Visit, refusal:str, to:str, done:str, again:fn<http.Answer, str>):http.Answer {
         if (refusal == "") { redirect("$to?done=$done") } else { again(refusal) }
     }
@@ -562,6 +585,19 @@ export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:st
             finish(visit, refusal, "/admin/portfolio", "project-reinstated", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
         })],
         ["GET", "/admin/vulnerabilities", signedInPage(office, vulnerabilitiesPage)],
+        ["GET", "/admin/sources", signedInPage(office, sourcesPage)],
+        ["POST", "/admin/sources", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.addSource(db, field(form, "project"), field(form, "repo"), field(form, "ref"), field(form, "path"), byOf(visit)) })
+            finish(visit, refusal, "/admin/sources", "source-added", fn(m:str):http.Answer { sourcesPage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/sources/remove", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.removeSource(db, string.toInt(field(form, "id")) ?? 0, byOf(visit)) })
+            finish(visit, refusal, "/admin/sources", "source-removed", fn(m:str):http.Answer { sourcesPage(office, visit, "", m) })
+        })],
+        ["POST", "/admin/sources/collect", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
+            val refusal = refusalOf(fn() { ops.collectNow(db, string.toInt(field(form, "id")) ?? 0, office.reader, byOf(visit)) })
+            finish(visit, refusal, "/admin/sources", "collecting", fn(m:str):http.Answer { sourcesPage(office, visit, "", m) })
+        })],
         ["GET", "/admin/seasons", signedInPage(office, seasonsPage)],
         ["POST", "/admin/seasons", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
             val refusal = refusalOf(fn() { ops.createSeason(db, field(form, "name"), dayField(form, "starts"), dayField(form, "ends"), byOf(visit)) })

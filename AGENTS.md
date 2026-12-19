@@ -63,6 +63,19 @@ failures before changing the environment.
     from the inventory (`simulator/world.slug`). Migration 15 rebuilds `opportunity`:
     a migration whose first statement is `PRAGMA foreign_keys = OFF` runs as the
     documented table rebuild (`db.migrate`).
+  - Collectors (record `2026-12-19-public-data-collectors.md`), `src/adventure/collector/`:
+    `pom.slug` (Maven POM tag scanner: coordinates, parent, properties, direct and
+    managed dependencies, modules, compiler settings; `expand` resolves `\${x}` or
+    refuses), `maven.slug` (effective versions, Java level, framework; parent- or
+    BOM-managed versions are `unresolved`, never guessed), `source.slug` (the
+    `project_source` table; public GitHub repos only, fixed host, strictly
+    validated), `build.slug` (reads POMs one at a time with a pause and a file limit,
+    records `real` observations and collection runs; `Reader` = fetch + pause so
+    tests never touch the network), `web.slug` (the only network code,
+    `slug.net.fetch`), `run.slug` (due sources, `collectAndSettle` = collect then
+    `completion.cycle`). Timer in `main.slug` (live mode, `[collectors] enabled`);
+    Office page `/admin/sources` (add, remove, collect now). In Slug strings `\$`
+    writes a literal dollar sign, needed for `\${...}` in POM fixtures.
   - `src/adventure/opportunity/completion.slug`: evidence-based completion,
     idempotent events and awards, `cycle` (settle then discover) per project.
   - `src/adventure/game/`: `season.slug` (Game Master seasons) and

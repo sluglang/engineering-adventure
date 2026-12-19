@@ -87,12 +87,26 @@ its history on the first start, about 26 s for 60 ticks (expeditions and the
 vulnerability stream add about 11 s of it); later starts reuse the database. Set
 `simulator.history_ticks` lower for a faster demo.
 
+## Collectors (live mode)
+
+Off by default. Switch on with `collectors.enabled = true` (or
+`SLUG__collectors__enabled=true`). Each source is read every
+`collectors.interval_minutes` (60), one file at a time, `collectors.pause_ms`
+(1000) apart, at most `collectors.max_files` (60) POMs per source, and every
+attempt is a collection run visible in the Office (`/admin/sources`). Sources are
+public GitHub repositories added there; the host is fixed to
+`raw.githubusercontent.com`. No token is used. The runner's `slug.net.fetch` cannot
+send conditional-request headers, so the courtesy is the slow default interval and
+the pause, not ETags. Dependencies whose versions come from a parent or BOM are not
+read yet, so Spring Boot applications show few dependency quests (see the record).
+Quests need approved targets in the policy file for the dependencies you care
+about (`adventure.policy`).
+
 ## Known gaps
 
-- **Live mode has no data source.** No collector exists yet, so a live
-  installation shows an empty organization: guilds, projects and people are
-  added in the Office, but observations can only come from collectors, which
-  are the next large piece of work.
+- **Live data comes only from collectors**, which currently read Maven build
+  files (dependencies and Java level). History backfill, advisories and
+  parent-managed versions are not built yet.
 - No Dockerfile yet. Building an image means installing the Slug runtime and
   its clutches in it, which the project rules require the project owner to
   approve (see `AGENTS.md`); the Compose and Caddy design is open.

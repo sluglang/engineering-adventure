@@ -1,0 +1,40 @@
+val fetch = import("slug.net.fetch")
+val string = import("slug.string")
+val {Result} = import("slug.std")
+val build = import("adventure.collector.build")
+
+/**
+ * The one place collectors touch the network. Reads a public address over
+ * HTTPS with `curl` (via slug.net.fetch): no credentials, no cookies, no
+ * redirects to other protocols, a size limit and a time limit. The address is
+ * never logged with anything but itself, and errors are reduced to a short,
+ * credential-free sentence.
+ */
+export val maxBytes:num = 2 * 1024 * 1024
+
+export val timeoutMs:num = 30000
+
+val describe = fn(error:any):str {
+    val text = "$error"
+    if (len(string.split(text, "Status")) > 1) {
+        val code = string.split(string.split(text, "code")[len(string.split(text, "code")) - 1], "}")[0]
+        "HTTP status" + string.trim(string.join(string.split(code, ":"), " "))
+    }
+    else if (len(string.split(text, "TimedOut")) > 1) { "timed out" }
+    else if (len(string.split(text, "NoCurl")) > 1) { "curl is not installed" }
+    else if (len(string.split(text, "TooLarge")) > 1) { "the file is larger than the limit" }
+    else { "the request failed" }
+}
+
+/**
+ * Reads the text at `url`.
+ */
+export val get = fn(url:str):build.Fetched {
+    match fetch.fetch(url, {maxBytes: maxBytes, timeoutMs: timeoutMs}) {
+        {value}: Result.Ok => {
+            val body = string.fromBytes(value)
+            {ok: true, body: body, error: ""}
+        }
+        {error}: Result.Error => {ok: false, body: "", error: describe(error)}
+    }
+}

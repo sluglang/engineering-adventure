@@ -106,7 +106,7 @@ Every non-trivial decision, with its rationale, is recorded in
   not-applicable aspects.
 - The opportunity engine, the completion engine, seasons, the XP ledger,
   project levels, project achievements (Zen Master, Legacy Slayer and more),
-  promotions with bonus XP, the Vulnerability quests, Expeditions (boss battles and shared goals), Hall of Fame, a people directory
+  promotions with bonus XP, the Collectors (public Maven repositories), Vulnerability quests, Expeditions (boss battles and shared goals), Hall of Fame, a people directory
   with public profiles and guild member lists, and the Game Master's Office.
 - Pages: Headquarters, Activity, Guild Hall and Guild HQ, the project directory
   and character sheet, the Quest Board and Quest Detail, and the Trading Post

@@ -28,3 +28,13 @@ tick_hours = 6
 # Real seconds between live simulated ticks in demo mode (0 turns the live
 # simulation off, leaving the world as built).
 live_seconds = 20
+
+# Collectors read public engineering data (live mode only). They are off until
+# switched on, and read only the sources the Game Master adds in the Office.
+[collectors]
+enabled = false
+# Minutes between collections of one source.
+interval_minutes = 60
+# Milliseconds between requests, and the most POM files read for one source.
+pause_ms = 1000
+max_files = 60
