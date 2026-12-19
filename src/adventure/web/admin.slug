@@ -516,17 +516,19 @@ export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:st
             val again = fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) }
             var at:num = 0
             val dated = refusalOf(fn() { at = dayField(form, "at") })
+            // Today means "now", so a transfer today is not back-dated to midnight.
+            if (dated == "" && format.day(at) == format.day(visit.ctx.now)) { at = visit.ctx.now }
             if (dated != "") { return again(dated) }
             if (form["step"] == "confirm") {
                 val refusal = refusalOf(fn() { ops.transferProject(db, field(form, "id"), field(form, "guild"), at, byOf(visit)) })
                 return finish(visit, refusal, "/admin/portfolio", "transferred", again)
             }
             var preview:ops.TransferPreview|nil = nil
-            val refusal = refusalOf(fn() { preview = ops.previewTransfer(db, field(form, "id"), field(form, "guild"), at) })
+            val refusal = refusalOf(fn() { preview = ops.previewTransfer(db, field(form, "id"), field(form, "guild"), at, visit.ctx.now) })
             if (refusal != "") { return again(refusal) }
             val pv = preview as ops.TransferPreview
             portfolioPage(office, visit, {
-                id: field(form, "id"), guild: field(form, "guild"), at: field(form, "at"), csrf: visit.session.csrf,
+                id: field(form, "id"), guild: field(form, "guild"), at: field(form, "at"), csrf: visit.session.csrf, when: format.day(at),
                 projectName: pv.projectName, from: pv.from, to: pv.to, lifetimeXp: pv.lifetimeXp, achievements: pv.achievements, openQuests: pv.openQuests
             }, "", "")
         })],

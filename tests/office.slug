@@ -254,6 +254,7 @@ export val guildsAndProjectsAreManagedAndAudited = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     p.createGuild(d, "g2", "Claims", 0)
+    val today = (sqlite.query(d, "SELECT strftime('%Y-%m-%d', 'now') AS t") as list<{t: str}>)[0].t
     val e = enter(d)
     test.assertEqual(post(e, "/admin/portfolio/guild", "name=Data+Platform&motto=Ship&description=").headers["location"], "/admin/portfolio?done=guild-added")
     test.assertEqual(post(e, "/admin/portfolio/guild", "name=data+platform").status, 400)
@@ -262,15 +263,17 @@ export val guildsAndProjectsAreManagedAndAudited = fn() {
     test.assertEqual(post(e, "/admin/portfolio/guild/edit", "id=data-platform&name=Data+and+AI&motto=&description=").status, 303)
     test.assertEqual((p.findGuild(d, "data-platform") as p.Guild).name, "Data and AI")
     // A transfer is previewed first, then confirmed.
-    val preview = post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=2030-01-01&step=preview")
+    val preview = post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=$today&step=preview")
     test.assertEqual(preview.status, 200)
     test.assertTrue(has(preview.body, "Confirm transfer") && has(preview.body, "lifetime XP"))
     test.assertEqual(p.currentOwner(d, "p1"), "g1")
-    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=2030-01-01&step=confirm").status, 303)
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=$today&step=confirm").status, 303)
     test.assertEqual(p.currentOwner(d, "p1"), "g2")
     // Retiring a project withdraws its open quests; its guild can then be retired.
     test.assertEqual(post(e, "/admin/portfolio/guild/retire", "id=g2").status, 400)
     test.assertEqual(post(e, "/admin/portfolio/project/retire", "id=p1").status, 303)
+    test.assertEqual(post(e, "/admin/portfolio/guild/retire", "id=g2").status, 400)
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g1&at=$today&step=confirm").status, 303)
     val q = sqlite.query(d, "SELECT status, reason FROM opportunity WHERE id = 'q1'") as list<{status: str, reason: str}>
     test.assertEqual([q[0].status, q[0].reason], ["withdrawn", "project retired"])
     test.assertEqual(post(e, "/admin/portfolio/guild/retire", "id=g2").status, 303)
@@ -279,5 +282,22 @@ export val guildsAndProjectsAreManagedAndAudited = fn() {
     test.assertFalse(has(send(e.handle, "GET", "/projects").body, "/projects/p1"))
     val audit = send(e.handle, "GET", "/admin/audit", e.cookie).body
     test.assertTrue(has(audit, "project.transfer") && has(audit, "guild.retire") && has(audit, "project.retire") && has(audit, "guild.add"))
+    test.assertEqual(post(e, "/admin/portfolio/project/reinstate", "id=p1").status, 303)
     test.assertEqual(post(e, "/admin/portfolio/project/reinstate", "id=p1").status, 400)
+}
+
+@test
+export val aTransferDatedTodayIsNotBackDatedToMidnight = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    p.createGuild(d, "g2", "Claims", 0)
+    sqlite.exec(d, "INSERT INTO achievement_award (project_id, achievement, guild_id, awarded_at, evidence) VALUES ('p1', 'first-steps', 'g1', CAST(strftime('%s', 'now') AS INTEGER) * 1000 - 1000, '{}')")
+    val today = (sqlite.query(d, "SELECT strftime('%Y-%m-%d', 'now') AS t") as list<{t: str}>)[0].t
+    val e = enter(d)
+    // Earlier days are refused, since the award is already recorded after them.
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=2020-01-01&step=preview").status, 400)
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=2999-01-01&step=preview").status, 400)
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=$today&step=preview").status, 200)
+    test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=$today&step=confirm").status, 303)
+    test.assertEqual(p.currentOwner(d, "p1"), "g2")
 }

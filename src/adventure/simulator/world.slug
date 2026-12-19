@@ -280,7 +280,7 @@ val observeOne = fn(d:sqlite.Database, rng:random.Generator, project:RosterProje
  */
 export val populate = fn(d:sqlite.Database, seed:num, now:num):nil {
     requireDemo(d)
-    if (len(portfolio.listGuilds(d)) > 0) { return nil }
+    if (len(portfolio.listGuilds(d, true)) > 0) { return nil }
     guilds /> each(fn(g) { portfolio.createGuild(d, g.id, g.name, now, nil, g.motto) })
     roster /> each(fn(p) {
         portfolio.createProject(d, p.id, p.name, p.guild, now, nil)

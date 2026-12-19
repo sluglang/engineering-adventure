@@ -148,17 +148,20 @@ export val retiredGuildsAndProjectsLeaveListingsButKeepHistory = fn() {
     test.assertEqual(p.projectsOf(d, "g-under"), [])
     test.assertEqual(len(p.projectsOf(d, "g-under", true)), 1)
     test.assertEqual((p.findProject(d, "p-engine") as p.Project).retiredAt, 500)
+    // A guild must own nothing at all, retired projects included.
+    test.assertThrows(fn() { p.retireGuild(d, "g-under", 600) }, "domain")
+    p.transferProject(d, "p-engine", "g-claims", 550)
     p.retireGuild(d, "g-under", 600)
     test.assertEqual(len(p.listGuilds(d)), 1)
     test.assertEqual(len(p.listGuilds(d, true)), 2)
-    // A retired guild cannot receive projects, and a project cannot return to it.
+    // A retired guild cannot receive projects.
     test.assertThrows(fn() { p.addProject(d, "New", nil, "g-under", 700) }, "domain")
-    test.assertThrows(fn() { p.reinstateProject(d, "p-engine") }, "domain")
     test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-under", 700) }, "domain")
-    p.reinstateGuild(d, "g-under")
     p.reinstateProject(d, "p-engine")
-    test.assertEqual(len(p.projectsOf(d, "g-under")), 1)
+    test.assertEqual(len(p.projectsOf(d, "g-claims")), 1)
     test.assertThrows(fn() { p.reinstateProject(d, "p-engine") }, "domain")
+    p.reinstateGuild(d, "g-under")
+    test.assertEqual(len(p.listGuilds(d)), 2)
 }
 
 @test
@@ -170,7 +173,8 @@ export val backDatedTransfersAreRefusedOnceLaterWorkIsRecorded = fn() {
     test.assertEqual(p.recordedAfter(d, "p-engine", 500), 1000)
     test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-claims", 500) }, "domain")
     test.assertEqual(p.currentOwner(d, "p-engine"), "g-under")
-    p.transferProject(d, "p-engine", "g-claims", 1000)
+    test.assertThrows(fn() { p.transferProject(d, "p-engine", "g-claims", 1000) }, "domain")
+    p.transferProject(d, "p-engine", "g-claims", 1001)
     test.assertEqual(p.currentOwner(d, "p-engine"), "g-claims")
-    test.assertEqual(p.ownerAt(d, "p-engine", 999), "g-under")
+    test.assertEqual(p.ownerAt(d, "p-engine", 1000), "g-under")
 }

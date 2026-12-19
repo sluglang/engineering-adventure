@@ -256,7 +256,13 @@ export val editProject = fn(db:sqlite.Database, id:str, name:str, description:st
  * What a transfer would change, for confirmation: the project keeps its XP and
  * achievements, past XP stays with the old guild, later completions go to the new.
  */
-export val previewTransfer = fn(db:sqlite.Database, projectId:str, toGuildId:str, at:num):TransferPreview {
+val checkDate = fn(at:num, now:num):nil {
+    if (at > now) { invalid("a transfer cannot be dated in the future") }
+    nil
+}
+
+export val previewTransfer = fn(db:sqlite.Database, projectId:str, toGuildId:str, at:num, now:num):TransferPreview {
+    checkDate(at, now)
     val p = portfolio.findProject(db, projectId)
     if (p == nil) { invalid("unknown project") }
     val owner = portfolio.currentOwner(db, projectId) ?? ""
@@ -274,6 +280,7 @@ export val previewTransfer = fn(db:sqlite.Database, projectId:str, toGuildId:str
 }
 
 export val transferProject = fn(db:sqlite.Database, projectId:str, toGuildId:str, at:num, by:By):nil {
+    checkDate(at, by.now)
     atomic.atomically(db, fn(x:sqlite.Database):nil {
         val from = portfolio.currentOwner(x, projectId) ?? ""
         portfolio.transferProject(x, projectId, toGuildId, at)

@@ -114,12 +114,12 @@ export val projectsOf = fn(db:sqlite.Database, guildId:str, includeRetired:bool 
 }
 
 /**
- * The earliest time after `at` at which XP or an achievement was recorded for
+ * The earliest time at or after `at` at which XP or an achievement was recorded for
  * the project, or nil. A transfer cannot be dated before this, because past
  * attribution is never rewritten.
  */
 export val recordedAfter = fn(db:sqlite.Database, projectId:str, at:num):num|nil {
-    val rows = sqlite.query(db, "SELECT MIN(t) AS t FROM (SELECT occurred_at AS t FROM xp_ledger WHERE project_id = ? AND occurred_at > ? UNION ALL SELECT awarded_at AS t FROM achievement_award WHERE project_id = ? AND awarded_at > ?)", projectId, at, projectId, at) as list<{t: num|nil}>
+    val rows = sqlite.query(db, "SELECT MIN(t) AS t FROM (SELECT occurred_at AS t FROM xp_ledger WHERE project_id = ? AND occurred_at >= ? UNION ALL SELECT awarded_at AS t FROM achievement_award WHERE project_id = ? AND awarded_at >= ?)", projectId, at, projectId, at) as list<{t: num|nil}>
     match rows {
         [r, ..._] => r.t
         _ => nil
@@ -139,7 +139,7 @@ export val transferProject = fn(db:sqlite.Database, projectId:str, toGuildId:str
     if (owner == toGuildId) { domainError("project $projectId is already owned by $toGuildId") }
     if ((findGuild(db, toGuildId) as Guild).retiredAt != nil) { domainError("guild $toGuildId is retired") }
     val later = recordedAfter(db, projectId, now)
-    if (later != nil) { domainError("project $projectId has XP or achievements recorded after ${later as num}, so it cannot be transferred from an earlier time") }
+    if (later != nil) { domainError("project $projectId has XP or achievements recorded at or after ${later as num}, so it cannot be transferred from an earlier time") }
     atomic.atomically(db, fn(d:sqlite.Database):Ownership {
         val closed = sqlite.exec(d, "UPDATE project_ownership SET to_at = ? WHERE project_id = ? AND to_at IS NULL AND from_at <= ?", now, projectId, now)
         if (closed != 1) { domainError("transfer time $now predates the current ownership of $projectId") }
@@ -216,17 +216,17 @@ export val editProject = fn(db:sqlite.Database, id:str, name:str, description:st
 /**
  * Live projects a guild owns now.
  */
-val liveCount = fn(db:sqlite.Database, guildId:str):num { len(projectsOf(db, guildId)) }
+val liveCount = fn(db:sqlite.Database, guildId:str):num { len(projectsOf(db, guildId, true)) }
 
 /**
- * Retires a guild. It must own no live project; people are checked by the caller
+ * Retires a guild. It must own no project, retired ones included; people are checked by the caller
  * (the people module depends on this one).
  */
 export val retireGuild = fn(db:sqlite.Database, id:str, now:num):nil {
     val g = findGuild(db, id)
     if (g == nil) { domainError("unknown guild: $id") }
     if ((g as Guild).retiredAt != nil) { domainError("guild $id is already retired") }
-    if (liveCount(db, id) > 0) { domainError("guild $id still owns projects; transfer or retire them first") }
+    if (liveCount(db, id) > 0) { domainError("guild $id still owns projects (retired ones too); transfer them first") }
     sqlite.exec(db, "UPDATE guild SET retired_at = ? WHERE id = ?", now, id)
     nil
 }

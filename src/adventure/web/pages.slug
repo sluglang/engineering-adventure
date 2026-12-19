@@ -255,7 +255,10 @@ val currentSeason = fn(ctx:Ctx):season.Season|nil { season.at(ctx.db, ctx.now) }
 
 val standings = fn(ctx:Ctx):list<Standing> {
     val s = currentSeason(ctx)
-    val rows = portfolio.listGuilds(ctx.db) /> map(fn(g:portfolio.Guild):Standing {
+    val everyGuild = portfolio.listGuilds(ctx.db, true) /> filter(fn(g:portfolio.Guild):bool {
+        g.retiredAt == nil || (match s { nil => 0; x => ledger.guildSeasonXp(ctx.db, g.id, x.id) }) > 0
+    })
+    val rows = everyGuild /> map(fn(g:portfolio.Guild):Standing {
         val potential = engine.potentialForGuild(ctx.db, g.id)
         val earned:num = match s { nil => 0; x => ledger.guildSeasonXp(ctx.db, g.id, x.id) }
         {
@@ -384,7 +387,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
     val g = found as portfolio.Guild
     val ranked = standings(ctx)
     val mine = find(ranked, fn(r:Standing):bool { r.guild.id == g.id })
-    val mineXp:num = match mine { nil => 0; m => m.seasonXp }
+    val mineXp:num = match mine { nil => (match currentSeason(ctx) { nil => 0; x => ledger.guildSeasonXp(ctx.db, g.id, x.id) }); m => m.seasonXp }
     val mineLife:num = match mine { nil => ledger.guildLifetimeXp(ctx.db, g.id); m => m.lifetimeXp }
     val minePotential:num = match mine { nil => 0; m => m.potentialXp }
     val mineQuests:num = match mine { nil => 0; m => m.quests }
@@ -396,7 +399,7 @@ export val guild = fn(ctx:Ctx, id:str):str|nil {
     view.page("guilds", g.name, ctx.dataMode, "guild", {
         name: g.name, motto: g.motto, description: g.description, retired: g.retiredAt != nil, seasonName: seasonName(ctx),
         seasonXp: mineXp, lifetimeXp: mineLife,
-        rankNote: "ranked ${rank + 1} of ${len(ranked)} this season",
+        rankNote: if (g.retiredAt != nil) { "retired" } else { "ranked ${rank + 1} of ${len(ranked)} this season" },
         potentialXp: minePotential, questsLine: format.count(mineQuests, "quest"), bonusXp: bonusTotal(ctx, quests), hasFlyer: true, flyerHref: format.segment(g.id), projectCount: len(owned),
         hasQuests: len(quests) > 0, questList: questList(ctx, take(quests, 10)),
         hasMembers: len(members) > 0, members: members /> map(fn(x:people.Person):any { {name: x.name, href: format.segment(x.id), contact: x.contact} }),
