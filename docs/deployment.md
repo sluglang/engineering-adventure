@@ -83,8 +83,8 @@ default stop signal.
 ## Startup time
 
 Live mode starts in under a second on an existing database. Demo mode builds
-its history on the first start, about 18 s for 60 ticks (about 15 s of it
-independent of expeditions); later starts reuse the database. Set
+its history on the first start, about 26 s for 60 ticks (expeditions and the
+vulnerability stream add about 11 s of it); later starts reuse the database. Set
 `simulator.history_ticks` lower for a faster demo.
 
 ## Known gaps

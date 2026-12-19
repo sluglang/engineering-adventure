@@ -16,6 +16,10 @@ version = 1
 "finding.major" = 20
 "finding.critical" = 50
 "jvm.lts_migration" = 200
+"vulnerability.low" = 10
+"vulnerability.moderate" = 25
+"vulnerability.high" = 75
+"vulnerability.critical" = 150
 
 # Project levels, from lifetime XP. A project is at the highest level whose
 # threshold it has reached. Levels record history only: they never change

@@ -140,9 +140,40 @@ val findingCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.C
     }
 }
 
+/**
+ * A vulnerability quest is settled when a later complete observation no longer
+ * lists the advisory for the package AND shows the package changed or removed,
+ * so an advisory that merely disappeared is never rewarded.
+ */
+val vulnerabilityCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
+    val absent = fn(o:observation.Observation):bool {
+        // Later generations of a quest carry a "#n" suffix on the same key.
+        val base = string.split(q.key, "#")[0]
+        find(evidence.advisoriesIn(o), fn(a) { "${q.projectId}:vulnerability:${a.id}@${a.package}" == base }) == nil
+    }
+    val moved = fn(o:observation.Observation):bool {
+        match find(evidence.assessedIn(o), fn(x) { x.name == q.subject }) {
+            nil => true
+            x => x.version != q.current
+        }
+    }
+    val holds = fn(o:observation.Observation):bool { absent(o) && moved(o) }
+    val history = observation.history(db, q.projectId, "vulnerability", c.origin)
+    val nowHolds = match c.vulns.observation {
+        nil => false
+        o => holds(o)
+    }
+    val first = if (nowHolds) { firstAfter(history, q, holds) } else { nil }
+    match first {
+        nil => {conditions: [unmet("advisory_resolved")], blocked: nil}
+        o => {conditions: [met("advisory_resolved", o)], blocked: nil}
+    }
+}
+
 val assess = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
     if (q.category == "dependency_upgrade") { dependencyCondition(db, q, c) }
     else if (q.category == "jvm_migration") { jvmCondition(db, q, c) }
+    else if (q.category == "vulnerability") { vulnerabilityCondition(db, q, c) }
     else { findingCondition(db, q, c) }
 }
 
@@ -217,7 +248,7 @@ export val evaluate = fn(db:sqlite.Database, projectId:str, origin:str, now:num,
     val context = evidence.contextFor(db, projectId, origin, now, policy, freshness)
     val open = engine.forProject(db, projectId, ["available", "partially_satisfied", "unverifiable"])
     open /> reduce(emptySummary, fn(acc:Summary, q:engine.Opportunity):Summary {
-        val s = if (q.category == "dependency_upgrade") { context.deps } else if (q.category == "jvm_migration") { context.jvm } else { context.findings }
+        val s = if (q.category == "dependency_upgrade") { context.deps } else if (q.category == "jvm_migration") { context.jvm } else if (q.category == "vulnerability") { context.vulns } else { context.findings }
         if (!evidence.usable(s)) { acc }
         else {
             val a = assess(db, q, context)

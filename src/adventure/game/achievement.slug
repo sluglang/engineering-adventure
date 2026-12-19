@@ -37,6 +37,8 @@ export val definitions:list<Definition> = [
         description: "Completed a major quest. Earned once per season."},
     {id: "opportunist", title: "Opportunist", kind: "event", art: "coin",
         description: "Completed a quest while a promotion was running. Earned once per season."},
+    {id: "guardian", title: "The Guardian", kind: "event", art: "ship",
+        description: "Resolved a high or critical security vulnerability. Earned once per season."},
     {id: "well-rounded", title: "Well Rounded", kind: "event", art: "broom",
         description: "Improved dependencies, the JVM and static analysis in one season."},
     {id: "leviathans-bane", title: "The Leviathan's Bane", kind: "event", art: "ship",
@@ -160,9 +162,9 @@ val record = fn(db:sqlite.Database, projectId:str, achievement:str, guildId:str,
 
 // Completed work, from the recorded events
 
-type Done = {id: str, at: num, category: str, discoveredAt: num, subject: str, baseXp: num, promoXp: num, seasonId: str|nil}
+type Done = {id: str, at: num, category: str, size: str, discoveredAt: num, subject: str, baseXp: num, promoXp: num, seasonId: str|nil}
 
-type DoneRow = {id: str, occurred_at: num, category: str, discovered_at: num, subject: str, base_xp: num, promo_xp: num, season_id: str|nil}
+type DoneRow = {id: str, occurred_at: num, category: str, size: str, discovered_at: num, subject: str, base_xp: num, promo_xp: num, season_id: str|nil}
 
 /**
  * Completions that paid XP, oldest first. A zero-value completion (the same
@@ -170,9 +172,9 @@ type DoneRow = {id: str, occurred_at: num, category: str, discovered_at: num, su
  * is not an accomplishment and never counts towards an achievement.
  */
 val completions = fn(db:sqlite.Database, projectId:str):list<Done> {
-    val rows = sqlite.query(db, "SELECT e.id, e.occurred_at, o.category, o.discovered_at, o.subject, o.base_xp, COALESCE(l.promo_xp, 0) AS promo_xp, s.id AS season_id FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id LEFT JOIN xp_ledger l ON l.event_id = e.id LEFT JOIN season s ON s.starts_at <= e.occurred_at AND e.occurred_at < s.ends_at WHERE e.project_id = ? AND o.base_xp > 0 ORDER BY e.occurred_at, e.id", projectId) as list<DoneRow>
+    val rows = sqlite.query(db, "SELECT e.id, e.occurred_at, o.category, o.size, o.discovered_at, o.subject, o.base_xp, COALESCE(l.promo_xp, 0) AS promo_xp, s.id AS season_id FROM engineering_event e JOIN opportunity o ON o.id = e.opportunity_id LEFT JOIN xp_ledger l ON l.event_id = e.id LEFT JOIN season s ON s.starts_at <= e.occurred_at AND e.occurred_at < s.ends_at WHERE e.project_id = ? AND o.base_xp > 0 ORDER BY e.occurred_at, e.id", projectId) as list<DoneRow>
     rows /> map(fn(r:DoneRow):Done {
-        {id: r.id, at: r.occurred_at, category: r.category, discoveredAt: r.discovered_at, subject: r.subject, baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id}
+        {id: r.id, at: r.occurred_at, category: r.category, size: r.size, discoveredAt: r.discovered_at, subject: r.subject, baseXp: r.base_xp, promoXp: r.promo_xp, seasonId: r.season_id}
     })
 }
 
@@ -213,6 +215,16 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, fallbackGuild:str, a
                 }
             }
         }
+        if (!earnedIn(awards, "guardian", sid)) {
+            match firstWhere(fn(d:Done):bool { d.category == "vulnerability" && (d.size == "high" || d.size == "critical") }) {
+                nil => nil
+                d => {
+                    record(db, projectId, "guardian", guildAt(d.at), sid, d.at, eventsEvidence([d.id]))
+                    made = made + 1
+                    nil
+                }
+            }
+        }
         if (!earnedIn(awards, "opportunist", sid)) {
             match firstWhere(fn(d:Done):bool { d.promoXp > 0 }) {
                 nil => nil
@@ -247,7 +259,7 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, fallbackGuild:str, a
  */
 val startedLegacy = fn(db:sqlite.Database, projectId:str, origin:str, d:Done, policy:policyModule.Policy):bool {
     val kind = if (d.category == "jvm_migration") { "jvm_version" } else { "dependency_inventory" }
-    if (d.category == "static_analysis_finding") { return false }
+    if (d.category == "static_analysis_finding" || d.category == "vulnerability") { return false }
     val before = find(observation.history(db, projectId, kind, origin), fn(o:observation.Observation):bool { o.observedAt <= d.discoveredAt })
     if (before == nil) { return false }
     val o = before as observation.Observation

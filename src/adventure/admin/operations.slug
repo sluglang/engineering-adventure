@@ -27,7 +27,7 @@ export type By = {actor: str, now: num, wall: num}
 
 val invalid = fn(msg:str):never { throw {type: "admin", msg: msg} }
 
-val categories:list<str> = ["dependency_upgrade", "jvm_migration", "static_analysis_finding"]
+val categories:list<str> = ["dependency_upgrade", "jvm_migration", "static_analysis_finding", "vulnerability"]
 
 // Promotions
 

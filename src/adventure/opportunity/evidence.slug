@@ -1,6 +1,6 @@
 val sqlite = import("slug.db.sqlite")
 val string = import("slug.string")
-val {map, reduce} = import("slug.std")
+val {map, reduce, contains} = import("slug.std")
 val state = import("adventure.intelligence.state")
 val observation = import("adventure.intelligence.observation")
 val policyModule = import("adventure.policy.policy")
@@ -12,11 +12,17 @@ val policyModule = import("adventure.policy.policy")
  */
 export type Dep = {name: str, version: str, direct: bool}
 export type Finding = {id: str, severity: str, rule: str, status: str}
+export type Advisory = {id: str, package: str, version: str, severity: str, fixedIn: list<str>, summary: str}
+export type Assessed = {name: str, version: str}
 export type Jvm = {build: num, target: num, runtime: num}
 
 export val dependenciesIn = fn(o:observation.Observation):list<Dep> { o.payload.dependencies as list<Dep> }
 
 export val findingsIn = fn(o:observation.Observation):list<Finding> { o.payload.findings as list<Finding> }
+
+export val advisoriesIn = fn(o:observation.Observation):list<Advisory> { o.payload.advisories as list<Advisory> }
+
+export val assessedIn = fn(o:observation.Observation):list<Assessed> { o.payload.assessed as list<Assessed> }
 
 export val fingerprintIn = fn(o:observation.Observation):str { o.payload.analysisFingerprint as str }
 
@@ -42,7 +48,7 @@ export val unusableReason = fn(s:state.State):str {
 
 export type Context = {
     projectId: str, origin: str, now: num, policy: policyModule.Policy,
-    deps: state.State, jvm: state.State, findings: state.State
+    deps: state.State, jvm: state.State, findings: state.State, vulns: state.State
 }
 
 export val contextFor = fn(db:sqlite.Database, projectId:str, origin:str, now:num, policy:policyModule.Policy, freshness:state.Policy):Context {
@@ -50,7 +56,8 @@ export val contextFor = fn(db:sqlite.Database, projectId:str, origin:str, now:nu
         projectId: projectId, origin: origin, now: now, policy: policy,
         deps: state.stateOf(db, projectId, "dependency_inventory", origin, now, freshness),
         jvm: state.stateOf(db, projectId, "jvm_version", origin, now, freshness),
-        findings: state.stateOf(db, projectId, "static_analysis_finding", origin, now, freshness)
+        findings: state.stateOf(db, projectId, "static_analysis_finding", origin, now, freshness),
+        vulns: state.stateOf(db, projectId, "vulnerability", origin, now, freshness)
     }
 }
 
@@ -73,4 +80,22 @@ export val lowestJvm = fn(c:Context):num {
         nil => 0
         o => lowestJvmIn(o)
     }
+}
+
+export val advisoriesOf = fn(c:Context):list<Advisory> {
+    match c.vulns.observation {
+        nil => []
+        o => advisoriesIn(o)
+    }
+}
+
+/**
+ * The severities a vulnerability can have, lowest first. Anything a source
+ * reports that is not one of these is treated as moderate.
+ */
+export val severities:list<str> = ["low", "moderate", "high", "critical"]
+
+export val severityOf = fn(a:Advisory):str {
+    val s = string.lower(a.severity)
+    if (s == "medium") { "moderate" } else if (contains(severities, s)) { s } else { "moderate" }
 }

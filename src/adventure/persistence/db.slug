@@ -95,6 +95,31 @@ export val appliedVersions = fn(db:sqlite.Database):list<num> {
     rows /> map(fn(r) { r.version })
 }
 
+val apply = fn(db:sqlite.Database, m:migrations.Migration):num {
+    tx.transaction(db, fn(d:sqlite.Database):num {
+        each(m.statements, fn(sql:str) { sqlite.exec(d, sql) })
+        sqlite.exec(d, "INSERT INTO schema_migration (version, name) VALUES (?, ?)", m.version, m.name)
+        m.version
+    })
+}
+
+/**
+ * A migration whose first statement is this one rebuilds a table (SQLite cannot
+ * alter a CHECK): foreign keys are switched off around its transaction, which
+ * is the only place the pragma has effect, and the result is verified before
+ * they are switched back on.
+ */
+val rebuildMarker = "PRAGMA foreign_keys = OFF"
+
+val rebuild = fn(db:sqlite.Database, m:migrations.Migration):num {
+    sqlite.exec(db, rebuildMarker)
+    defer { sqlite.exec(db, "PRAGMA foreign_keys = ON") }
+    val done = apply(db, {version: m.version, name: m.name, statements: m.statements[1:len(m.statements)]})
+    val broken = sqlite.query(db, "PRAGMA foreign_key_check") as list<any>
+    if (len(broken) > 0) { throw {type: "migration", msg: "migration ${m.version} left ${len(broken)} broken foreign key(s)"} }
+    done
+}
+
 /**
  * Applies every pending migration, each in its own transaction, and returns
  * the versions it applied. Refuses a malformed migration list and a database
@@ -108,11 +133,7 @@ export val migrate = fn(db:sqlite.Database, list:list<migrations.Migration> = mi
     }
     val pending = list /> filter(fn(m:migrations.Migration):bool { m.version > len(applied) })
     pending /> map(fn(m:migrations.Migration):num {
-        tx.transaction(db, fn(d:sqlite.Database):num {
-            each(m.statements, fn(sql:str) { sqlite.exec(d, sql) })
-            sqlite.exec(d, "INSERT INTO schema_migration (version, name) VALUES (?, ?)", m.version, m.name)
-            m.version
-        })
+        if (len(m.statements) > 0 && m.statements[0] == rebuildMarker) { rebuild(db, m) } else { apply(db, m) }
     })
 }
 

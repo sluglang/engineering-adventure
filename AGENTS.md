@@ -51,6 +51,18 @@ failures before changing the environment.
   - `src/adventure/opportunity/engine.slug`: quest discovery and lifecycle
     (available, unverifiable, withdrawn; completion is the next slice), Potential
     XP per project, guild and organisation.
+  - Vulnerability quests (record `2026-12-19-vulnerability-quests.md`): category
+    `vulnerability`, one quest per project, advisory and package. Observation kind
+    `vulnerability` `{assessed: [{name, version}], advisories: [{id, package,
+    version, severity, fixedIn, summary}]}` lists the advisories affecting the
+    inventory it was derived from. A quest completes only when the advisory is gone
+    AND the package changed or left (an advisory that merely vanishes is withdrawn,
+    never paid). Quest ids are hashes because keys name advisories, which only the
+    Office (`/admin/vulnerabilities`) may show. Rules `vulnerability.*` are optional
+    in a policy file (defaults 10/25/75/150). The demo derives fictional `SIM-` advisories
+    from the inventory (`simulator/world.slug`). Migration 15 rebuilds `opportunity`:
+    a migration whose first statement is `PRAGMA foreign_keys = OFF` runs as the
+    documented table rebuild (`db.migrate`).
   - `src/adventure/opportunity/completion.slug`: evidence-based completion,
     idempotent events and awards, `cycle` (settle then discover) per project.
   - `src/adventure/game/`: `season.slug` (Game Master seasons) and

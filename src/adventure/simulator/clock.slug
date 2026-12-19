@@ -132,6 +132,10 @@ export val seedExpeditions = fn(d:sqlite.Database, startMs:num):nil {
     make(base("spring-migration", "The Great Spring Migration", "Bring every Spring Boot dependency up to the approved version.", "broom") + {
         narrative: "Version by version, the old framework gives way.", goal: 5, categories: ["dependency_upgrade"], subjects: ["org.springframework*"]
     })
+    make(base("operation-zero-cve", "Operation Zero CVE", "Resolve every high and critical vulnerability across the estate.", "bug") + {
+        narrative: "Somewhere in the dependency tree, an old library keeps its secrets.", boss: "The Zero-Day Hydra",
+        goal: 8, categories: ["vulnerability"]
+    })
     make(base("operation-spotless", "Operation Spotless", "Resolve critical static analysis findings across the estate.", "bug") + {
         narrative: "Every critical finding fixed is one less thing that wakes someone at night.", boss: "The Swarm",
         goal: 40, categories: ["static_analysis_finding"], rules: ["finding.critical"]

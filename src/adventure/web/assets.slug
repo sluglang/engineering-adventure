@@ -34,6 +34,7 @@ export val templates:map<str, str> = {
     "admin-quests": str.fromBytes(asset("templates/admin-quests.mustache")),
     "admin-expeditions": str.fromBytes(asset("templates/admin-expeditions.mustache")),
     "admin-portfolio": str.fromBytes(asset("templates/admin-portfolio.mustache")),
+    "admin-vulnerabilities": str.fromBytes(asset("templates/admin-vulnerabilities.mustache")),
     "admin-people": str.fromBytes(asset("templates/admin-people.mustache")),
     "admin-audit": str.fromBytes(asset("templates/admin-audit.mustache"))
 }

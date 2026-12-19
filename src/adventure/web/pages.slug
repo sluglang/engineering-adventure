@@ -160,6 +160,7 @@ export val person = fn(ctx:Ctx, id:str):str|nil {
 val questTitle = fn(q:engine.Opportunity):str {
     if (q.category == "dependency_upgrade") { "Upgrade ${q.subject} to ${q.target}" }
     else if (q.category == "jvm_migration") { "Migrate to Java ${q.target}" }
+    else if (q.category == "vulnerability") { "Resolve a ${q.size} vulnerability in ${q.subject}" }
     else { "Resolve ${q.size} finding ${q.subject}" }
 }
 
@@ -541,7 +542,8 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
 val categoryChoices:list<{value: str, label: str}> = [
     {value: "dependency_upgrade", label: "Dependency upgrades"},
     {value: "jvm_migration", label: "JVM migrations"},
-    {value: "static_analysis_finding", label: "Static analysis findings"}
+    {value: "static_analysis_finding", label: "Static analysis findings"},
+    {value: "vulnerability", label: "Vulnerabilities"}
 ]
 
 val statusChoices:list<{value: str, label: str}> = [
@@ -574,6 +576,7 @@ export val quests = fn(ctx:Ctx, query:map<str, str>):str {
 val conditionNames = fn(category:str):list<str> {
     if (category == "dependency_upgrade") { ["resolved_at_target"] }
     else if (category == "jvm_migration") { ["build_at_target", "compile_target_at_target", "runtime_at_target"] }
+    else if (category == "vulnerability") { ["advisory_resolved"] }
     else { ["finding_resolved"] }
 }
 
@@ -582,12 +585,14 @@ val conditionLabel = fn(q:engine.Opportunity, name:str):str {
     else if (name == "build_at_target") { "The build uses Java ${q.target} or newer" }
     else if (name == "compile_target_at_target") { "Code compiles for Java ${q.target} or newer" }
     else if (name == "runtime_at_target") { "The runtime is Java ${q.target} or newer" }
+    else if (name == "advisory_resolved") { "${q.subject} is no longer affected: the package was upgraded or removed" }
     else { "The finding is gone from an unchanged analysis (suppression does not count)" }
 }
 
 val whyText = fn(q:engine.Opportunity):str {
     if (q.category == "dependency_upgrade") { "${q.subject} is below the approved version. Upgrading it to ${q.target} brings the project back in line with the approved technology targets." }
     else if (q.category == "jvm_migration") { "The build, the compile target and the runtime should all reach Java ${q.target}, the approved long-term support release." }
+    else if (q.category == "vulnerability") { "${q.subject} is affected by a ${q.size}-severity security vulnerability. Moving to a version that is not affected, or removing the package, resolves it; a disappearing advisory is not a fix." }
     else { "Static analysis reports an open ${q.size} finding (${q.subject}). Fixing it removes the finding; suppressing it is not a fix." }
 }
 

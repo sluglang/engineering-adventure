@@ -12,6 +12,8 @@ val promo = import("adventure.game.promotion")
 val seasons = import("adventure.game.season")
 val people = import("adventure.domain.people")
 val expedition = import("adventure.game.expedition")
+val obs = import("adventure.intelligence.observation")
+val json = import("slug.fmt.json")
 
 val key = "0123456789abcdef0123456789abcdef"
 val settings:access.Settings = {key: key, secureCookie: false, failDelayMs: 0}
@@ -112,7 +114,7 @@ export val everyAdministrationPageRenders = fn() {
     val d = setup()
     defer { sqlite.close(d) }
     val e = enter(d)
-    ["/admin", "/admin/promotions", "/admin/expeditions", "/admin/portfolio", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
+    ["/admin", "/admin/promotions", "/admin/expeditions", "/admin/portfolio", "/admin/vulnerabilities", "/admin/seasons", "/admin/applicability", "/admin/people", "/admin/ledger", "/admin/quests", "/admin/audit"] /> map(fn(path:str):nil {
         test.assertEqual(send(e.handle, "GET", path, e.cookie).status, 200)
         nil
     })
@@ -300,4 +302,28 @@ export val aTransferDatedTodayIsNotBackDatedToMidnight = fn() {
     test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=$today&step=preview").status, 200)
     test.assertEqual(post(e, "/admin/portfolio/project/transfer", "id=p1&guild=g2&at=$today&step=confirm").status, 303)
     test.assertEqual(p.currentOwner(d, "p1"), "g2")
+}
+
+@test
+export val advisoryDetailsAreOnlyInTheOffice = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    sqlite.exec(d, "INSERT INTO opportunity (id, key, generation, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at) VALUES ('q-abc', 'p1:vulnerability:SECRET-ID-1@lib', 1, 'p1', 'vulnerability', 'lib', 'high', 'available', 75, 'vulnerability.high', 1, '1.0', 'unaffected', 0, 0)")
+    val now = 3600000 * 24 * 365
+    obs.ingest(d, {
+        projectId: "p1", collector: "sim-osv", kind: "vulnerability", origin: "real",
+        observedAt: 0, collectedAt: 1, revision: nil, complete: true,
+        payload: {assessed: [{name: "lib", version: "1.0"}], advisories: [{id: "SECRET-ID-1", package: "lib", version: "1.0", severity: "high", fixedIn: ["1.1"], summary: "details here"}]} as map<str, json.Json>
+    })
+    val e = enter(d)
+    val publicPages = ["/quests", "/quests/q-abc", "/projects/p1", "/"]
+    publicPages /> map(fn(path:str):nil {
+        val body = send(e.handle, "GET", path).body
+        test.assertFalse(has(body, "SECRET-ID-1"))
+        nil
+    })
+    test.assertTrue(has(send(e.handle, "GET", "/quests/q-abc").body, "high-severity security vulnerability"))
+    val office = send(e.handle, "GET", "/admin/vulnerabilities", e.cookie)
+    test.assertEqual(office.status, 200)
+    test.assertTrue(has(office.body, "SECRET-ID-1") && has(office.body, "details here") && has(office.body, "1.1"))
 }

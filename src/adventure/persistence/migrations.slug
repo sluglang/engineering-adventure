@@ -132,5 +132,21 @@ export val all:list<Migration> = [
             "ALTER TABLE guild ADD COLUMN retired_at INTEGER",
             "ALTER TABLE project ADD COLUMN retired_at INTEGER"
         ]
+    },
+    {
+        // Widens the category CHECK of `opportunity` to admit vulnerability
+        // quests. A migration that starts with the foreign-key pragma is run
+        // as SQLite's documented table rebuild (see persistence.db.migrate).
+        version: 15,
+        name: "vulnerability-quests",
+        statements: [
+            "PRAGMA foreign_keys = OFF",
+            "CREATE TABLE opportunity_rebuilt (id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES project(id), category TEXT NOT NULL CHECK (category IN ('dependency_upgrade', 'jvm_migration', 'static_analysis_finding', 'vulnerability')), subject TEXT NOT NULL, size TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('available', 'partially_satisfied', 'completed', 'withdrawn', 'superseded', 'unverifiable')), base_xp INTEGER NOT NULL CHECK (base_xp >= 0), rule TEXT NOT NULL, rule_version INTEGER NOT NULL, current_value TEXT NOT NULL, target_value TEXT NOT NULL, discovered_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, reason TEXT, key TEXT, generation INTEGER NOT NULL DEFAULT 1)",
+            "INSERT INTO opportunity_rebuilt (id, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason, key, generation) SELECT id, project_id, category, subject, size, status, base_xp, rule, rule_version, current_value, target_value, discovered_at, updated_at, reason, key, generation FROM opportunity",
+            "DROP TABLE opportunity",
+            "ALTER TABLE opportunity_rebuilt RENAME TO opportunity",
+            "CREATE INDEX opportunity_project ON opportunity (project_id, status)",
+            "CREATE INDEX opportunity_key ON opportunity (key, generation)"
+        ]
     }
 ]

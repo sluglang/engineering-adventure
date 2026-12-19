@@ -69,6 +69,7 @@ export val categoryLabel = fn(category:str):str {
     if (category == "dependency_upgrade") { "Dependency upgrade" }
     else if (category == "jvm_migration") { "JVM migration" }
     else if (category == "static_analysis_finding") { "Static analysis finding" }
+    else if (category == "vulnerability") { "Vulnerability" }
     else { category }
 }
 

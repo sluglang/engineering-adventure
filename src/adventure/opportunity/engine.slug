@@ -5,7 +5,9 @@ val std = import("slug.std")
 val state = import("adventure.intelligence.state")
 val policyModule = import("adventure.policy.policy")
 val version = import("adventure.policy.version")
+val hash = import("slug.crypto.hash")
 val evidence = import("adventure.opportunity.evidence")
+val observation = import("adventure.intelligence.observation")
 val {usable, unusableReason, depsOf, findingsOf, lowestJvm} = evidence
 
 /**
@@ -85,7 +87,18 @@ val candidatesOf = fn(c:evidence.Context):list<Candidate> {
             }
         })
     } else { [] }
-    dependency + jvm + findings
+    val vulnerabilities = if (usable(c.vulns)) {
+        evidence.advisoriesOf(c) /> map(fn(a):Candidate {
+            val severity = evidence.severityOf(a)
+            val rule = "vulnerability.$severity"
+            {
+                key: "${c.projectId}:vulnerability:${a.id}@${a.package}", category: "vulnerability",
+                subject: a.package, size: severity, rule: rule, baseXp: rewardFor(c.policy, rule),
+                current: a.version, target: "unaffected"
+            }
+        })
+    } else { [] }
+    dependency + jvm + findings + vulnerabilities
 }
 
 type Verdict = {action: str, reason: str|nil}
@@ -100,7 +113,7 @@ val unverifiable = fn(reason:str):Verdict { {action: "unverifiable", reason: rea
  * standing, and is left for the completion engine.
  */
 val assess = fn(q:Opportunity, c:evidence.Context):Verdict {
-    val s = if (q.category == "dependency_upgrade") { c.deps } else if (q.category == "jvm_migration") { c.jvm } else { c.findings }
+    val s = if (q.category == "dependency_upgrade") { c.deps } else if (q.category == "jvm_migration") { c.jvm } else if (q.category == "vulnerability") { c.vulns } else { c.findings }
     if (s.status == "not_applicable") { return withdraw("this aspect was declared not applicable") }
     if (!usable(s)) { return unverifiable(unusableReason(s)) }
     if (q.category == "dependency_upgrade") {
@@ -112,6 +125,14 @@ val assess = fn(q:Opportunity, c:evidence.Context):Verdict {
         }
     } else if (q.category == "jvm_migration") {
         if (lowestJvm(c) < (string.toInt(q.target) ?? 0)) { withdraw("the approved LTS release changed") } else { keep }
+    } else if (q.category == "vulnerability") {
+        // The advisory is no longer listed. If the package is unchanged, the
+        // advisory itself went away (withdrawn or corrected), which is not a
+        // fix; if the package moved or left, the completion engine settles it.
+        match std.find(evidence.assessedIn(c.vulns.observation as observation.Observation), fn(x) { x.name == q.subject }) {
+            nil => keep
+            x => if (x.version == q.current) { withdraw("the advisory no longer applies to this version") } else { keep }
+        }
     } else {
         match std.find(findingsOf(c), fn(f) { f.id == q.subject }) {
             nil => keep
@@ -140,6 +161,15 @@ val setStatus = fn(db:sqlite.Database, id:str, status:str, reason:str|nil, now:n
  */
 export val dismiss = fn(db:sqlite.Database, id:str, reason:str, now:num):bool {
     sqlite.exec(db, "UPDATE opportunity SET status = 'withdrawn', reason = ?, updated_at = ? WHERE id = ? AND status = 'unverifiable'", reason, now, id) == 1
+}
+
+/**
+ * A quest's id appears in public addresses. A vulnerability quest's key names
+ * the advisory, which only the Game Master's Office may show, so its id is a
+ * hash of the key instead.
+ */
+val idFor = fn(cand:Candidate, key:str):str {
+    if (cand.category == "vulnerability") { "q-" + hash.hex(hash.sha256Of(key))[0:24] } else { key }
 }
 
 val insertQuest = fn(db:sqlite.Database, id:str, generation:num, projectId:str, cand:Candidate, price:{baseXp: num, reason: str|nil}, ruleVersion:num, now:num):nil {
@@ -198,12 +228,12 @@ export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num
         val price = priced(cand)
         match latestOf(cand.key) {
             nil => {
-                insertQuest(db, cand.key, 1, projectId, cand, price, policy.scoringVersion, now)
+                insertQuest(db, idFor(cand, cand.key), 1, projectId, cand, price, policy.scoringVersion, now)
                 acc + {created: acc.created + 1}
             }
             q => {
                 if (q.status == "completed" || q.status == "superseded") {
-                    insertQuest(db, "${cand.key}#${q.generation + 1}", q.generation + 1, projectId, cand, price, policy.scoringVersion, now)
+                    insertQuest(db, idFor(cand, "${cand.key}#${q.generation + 1}"), q.generation + 1, projectId, cand, price, policy.scoringVersion, now)
                     acc + {created: acc.created + 1}
                 }
                 else if (q.status == "partially_satisfied") { acc }

@@ -29,6 +29,12 @@ export val requiredRules:list<str> = [
     "finding.minor", "finding.major", "finding.critical", "jvm.lts_migration"
 ]
 
+export val optionalRules:list<str> = ["vulnerability.low", "vulnerability.moderate", "vulnerability.high", "vulnerability.critical"]
+
+val fallbackRules:map<str, num> = {
+    "vulnerability.low": 10, "vulnerability.moderate": 25, "vulnerability.high": 75, "vulnerability.critical": 150
+}
+
 val defaultText:str = string.fromBytes(asset("policy/default.toml"))
 
 val bad = fn(msg:str):never { throw {type: "policy", msg: msg} }
@@ -94,8 +100,13 @@ export val parse = fn(text:str):Policy {
     val doc = toml.parse(text)
     val scoring = section(doc, "scoring")
     val ruleTable = section(scoring, "rules")
-    val rules = requiredRules /> reduce({}, fn(acc:map<str, num>, name:str):map<str, num> {
+    val required = requiredRules /> reduce({}, fn(acc:map<str, num>, name:str):map<str, num> {
         acc + {[name]: wholeNumber(ruleTable[name], "scoring rule \"$name\"", 0)}
+    })
+    // Rules added after the first release may be missing from an older policy
+    // file; they then take the brief's initial values instead of failing the load.
+    val rules = optionalRules /> reduce(required, fn(acc:map<str, num>, name:str):map<str, num> {
+        acc + {[name]: if (ruleTable[name] == nil) { fallbackRules[name] ?? 0 } else { wholeNumber(ruleTable[name], "scoring rule \"$name\"", 0) }}
     })
     val jvm = section(doc, "jvm")
     val dependencies = section(doc, "dependencies")

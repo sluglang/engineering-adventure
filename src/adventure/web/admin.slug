@@ -15,6 +15,7 @@ val people = import("adventure.domain.people")
 val observation = import("adventure.intelligence.observation")
 val applicability = import("adventure.intelligence.applicability")
 val board = import("adventure.opportunity.board")
+val evidence = import("adventure.opportunity.evidence")
 val season = import("adventure.game.season")
 val promotion = import("adventure.game.promotion")
 val expedition = import("adventure.game.expedition")
@@ -85,6 +86,7 @@ val sections:list<{key: str, href: str, label: str, note: str}> = [
     {key: "promotions", href: "/admin/promotions", label: "Promotions", note: "Publish and cancel Trading Post deals, with a preview"},
     {key: "expeditions", href: "/admin/expeditions", label: "Expeditions", note: "Launch and cancel campaigns, with a preview"},
     {key: "portfolio", href: "/admin/portfolio", label: "Guilds and projects", note: "Add, edit, transfer and retire guilds and projects"},
+    {key: "vulnerabilities", href: "/admin/vulnerabilities", label: "Vulnerabilities", note: "Advisory details behind the open vulnerability quests"},
     {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
     {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
     {key: "people", href: "/admin/people", label: "People", note: "Add people, move them between guilds, record their honour choices"},
@@ -168,7 +170,8 @@ val formValues = fn(ctx:pages.Ctx, form:map<str, str>):any {
         categories: [
             {value: "dependency_upgrade", label: "Dependency upgrades", selected: keep("category", "") == "dependency_upgrade"},
             {value: "jvm_migration", label: "JVM migrations", selected: keep("category", "") == "jvm_migration"},
-            {value: "static_analysis_finding", label: "Static analysis findings", selected: keep("category", "") == "static_analysis_finding"}
+            {value: "static_analysis_finding", label: "Static analysis findings", selected: keep("category", "") == "static_analysis_finding"},
+            {value: "vulnerability", label: "Vulnerabilities", selected: keep("category", "") == "vulnerability"}
         ],
         rules: keep("rules", ""), subjects: keep("subjects", ""), projects: keep("projects", ""), guilds: keep("guilds", "")
     }
@@ -240,7 +243,8 @@ val expeditionFormValues = fn(ctx:pages.Ctx, form:map<str, str>):any {
         categories: [
             {value: "dependency_upgrade", label: "Dependency upgrades", selected: keep("category", "") == "dependency_upgrade"},
             {value: "jvm_migration", label: "JVM migrations", selected: keep("category", "") == "jvm_migration"},
-            {value: "static_analysis_finding", label: "Static analysis findings", selected: keep("category", "") == "static_analysis_finding"}
+            {value: "static_analysis_finding", label: "Static analysis findings", selected: keep("category", "") == "static_analysis_finding"},
+            {value: "vulnerability", label: "Vulnerabilities", selected: keep("category", "") == "vulnerability"}
         ],
         rules: keep("rules", ""), subjects: keep("subjects", ""), projects: keep("projects", ""), guilds: keep("guilds", "")
     }
@@ -294,6 +298,23 @@ val portfolioPage = fn(office:Office, visit:Visit, transfer:any, notice:str, err
 val optional = fn(form:map<str, str>, name:str):str|nil {
     val t = field(form, name)
     if (t == "") { nil } else { t }
+}
+
+val vulnerabilitiesPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
+    val ctx = visit.ctx
+    val open = board.list(office.db, ["available", "partially_satisfied", "unverifiable"]) /> filter(fn(l:board.Listing):bool { l.quest.category == "vulnerability" })
+    val rows:list<any> = open /> map(fn(l:board.Listing):any {
+        val c = evidence.contextFor(office.db, l.quest.projectId, ctx.origin, ctx.now, ctx.policy, ctx.freshness)
+        val advisory = std.find(evidence.advisoriesOf(c), fn(a:evidence.Advisory):bool { "${l.quest.projectId}:vulnerability:${a.id}@${a.package}" == string.split(l.quest.key, "#")[0] })
+        {
+            project: l.projectName, package: l.quest.subject, severity: l.quest.size, version: l.quest.current, xp: l.quest.baseXp,
+            status: format.statusLabel(l.quest.status),
+            advisory: match advisory { nil => "no longer listed"; a => a.id },
+            summary: match advisory { nil => ""; a => a.summary },
+            fixedIn: match advisory { nil => ""; a => string.join(a.fixedIn, ", ") }
+        }
+    })
+    render(office, visit, "vulnerabilities", "Vulnerabilities", "admin-vulnerabilities", {hasRows: len(rows) > 0, rows: rows}, notice, error)
 }
 
 val seasonsPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answer {
@@ -540,6 +561,7 @@ export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:st
             val refusal = refusalOf(fn() { ops.reinstateProject(db, field(form, "id"), byOf(visit)) })
             finish(visit, refusal, "/admin/portfolio", "project-reinstated", fn(m:str):http.Answer { portfolioPage(office, visit, false, "", m) })
         })],
+        ["GET", "/admin/vulnerabilities", signedInPage(office, vulnerabilitiesPage)],
         ["GET", "/admin/seasons", signedInPage(office, seasonsPage)],
         ["POST", "/admin/seasons", change(office, fn(visit:Visit, form:map<str, str>):http.Answer {
             val refusal = refusalOf(fn() { ops.createSeason(db, field(form, "name"), dayField(form, "starts"), dayField(form, "ends"), byOf(visit)) })

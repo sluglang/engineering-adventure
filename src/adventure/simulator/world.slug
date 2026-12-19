@@ -2,7 +2,7 @@ val random = import("slug.random")
 val string = import("slug.string")
 val json = import("slug.fmt.json")
 val sqlite = import("slug.db.sqlite")
-val {map, each, filter, find, range, contains} = import("slug.std")
+val {map, each, filter, find, range, contains, reduce} = import("slug.std")
 val db = import("adventure.persistence.db")
 val portfolio = import("adventure.domain.portfolio")
 val observation = import("adventure.intelligence.observation")
@@ -22,6 +22,8 @@ val people = import("adventure.domain.people")
  * Payload shapes (the contract the opportunity engine will read):
  *   jvm_version              {build, target, runtime}  JVM major versions, as text
  *   dependency_inventory     {dependencies: [{name, version, direct}]}
+ *   vulnerability            {assessed: [{name, version}], advisories: [{id, package, version, severity, fixedIn, summary}]}
+ *                          the advisories affecting the dependency inventory it was derived from
  *   static_analysis_finding  {analysisFingerprint, findings: [{id, severity, rule, status}]}
  *                          status is open, suppressed or accepted; the fingerprint
  *                          changes when scanner version or rule configuration does
@@ -253,6 +255,56 @@ val requireDemo = fn(d:sqlite.Database):nil {
     nil
 }
 
+/**
+ * Fictional advisories for the demonstration, never real ones. Every second
+ * catalogue entry has a high or critical advisory against its oldest version,
+ * and every third a moderate one against its two oldest, each fixed in the next.
+ * The observation is derived from the project's latest simulated dependency
+ * inventory, the way a real advisory collector derives its answer from one, and
+ * uses no randomness, so it cannot disturb the rest of the simulation.
+ */
+export val fictionalAdvisories = fn(deps:list<Dep>):list<json.Json> {
+    val found:list<list<json.Json>> = deps /> map(fn(d:Dep):list<json.Json> {
+        val at = find(range(len(catalogue)), fn(i) { catalogue[i].name == d.name })
+        match at {
+            nil => []
+            i => {
+                val versions = catalogue[i].versions
+                val position = find(range(len(versions)), fn(v) { versions[v] == d.version })
+                val severity = if (i % 4 == 0) { "critical" } else { "high" }
+                val high:list<json.Json> = if (i % 2 == 0 && position == 0) {
+                    [{id: "SIM-2026-${100 + i}A", package: d.name, version: d.version, severity: severity, fixedIn: [versions[1]], summary: "Fictional advisory for demonstration."}]
+                } else { [] }
+                val moderate:list<json.Json> = if (i % 3 == 0 && (position == 0 || position == 1)) {
+                    [{id: "SIM-2026-${100 + i}B", package: d.name, version: d.version, severity: "moderate", fixedIn: [versions[2]], summary: "Fictional advisory for demonstration."}]
+                } else { [] }
+                high + moderate
+            }
+        }
+    })
+    found /> reduce([], fn(acc:list<json.Json>, x:list<json.Json>):list<json.Json> { acc + x })
+}
+
+/**
+ * Records the advisories affecting a project's latest dependency inventory.
+ */
+val observeVulnerabilities = fn(d:sqlite.Database, project:RosterProject, now:num):nil {
+    match observation.latest(d, project.id, "dependency_inventory", "simulated") {
+        nil => nil
+        inventory => {
+            val deps = inventory.payload.dependencies as list<Dep>
+            val assessed:list<json.Json> = deps /> map(fn(x:Dep):json.Json { {name: x.name, version: x.version} })
+            observation.ingest(d, {
+                projectId: project.id, collector: "sim-osv", kind: "vulnerability", origin: "simulated",
+                observedAt: now, collectedAt: now + 1000, revision: nil, complete: true,
+                payload: {assessed: assessed, advisories: fictionalAdvisories(deps)}
+            })
+            collection.recordSuccess(d, project.id, "sim-osv", "vulnerability", "simulated", now, now + 1000)
+            nil
+        }
+    }
+}
+
 val observeOne = fn(d:sqlite.Database, rng:random.Generator, project:RosterProject, tickNo:num, kind:str, now:num):nil {
     val collector = "sim-" + (if (kind == "static_analysis_finding") { "sonar" } else if (kind == "dependency_inventory") { "deps" } else { "github" })
     val previous = observation.latest(d, project.id, kind, "simulated")
@@ -294,6 +346,7 @@ export val populate = fn(d:sqlite.Database, seed:num, now:num):nil {
         simulatedKinds
             /> filter(fn(k) { !(p.stack == "python" && k == "jvm_version") })
             /> each(fn(k) { observeOne(d, rng, p, 0, k, now) })
+        observeVulnerabilities(d, p, now)
     })
     nil
 }
@@ -310,6 +363,7 @@ export val tick = fn(d:sqlite.Database, seed:num, tickNo:num, now:num):nil {
         simulatedKinds
             /> filter(fn(k) { !(p.stack == "python" && k == "jvm_version") })
             /> each(fn(k) { observeOne(d, rng, p, tickNo, k, now) })
+        observeVulnerabilities(d, p, now)
     })
     // Guarded so a Game Master having already retired or moved them cannot stop the demo advancing.
     if (tickNo == 30 && people.findPublic(d, "tomas-reyes") != nil && people.currentGuild(d, "tomas-reyes") != "platform") { people.move(d, "tomas-reyes", "platform", now) }
