@@ -153,6 +153,9 @@ Findings from the Milestone 1 probe:
   module that also defines `find` compiles but fails at run time with "selected
   callable signature is no longer present in the live binding". Call such
   functions as `std.find`. `+` on a record cannot add fields (copy them out).
+- Errors thrown by drivers (sqlite) are structs, not maps: catch with
+  `e as {type: str, msg: str}`, which also accepts thrown maps.
+- Deployment notes (pack, configuration, backups, health check): `docs/deployment.md`.
 - Notes for the Slug team: `docs/Slug developer experience.md`.
 
 For the conventional layout, start with `slug src/main.slug` and

@@ -223,6 +223,14 @@ item 23, because it passes compilation and tests that do not touch that path.
 A compile-time error for a destructured name that is also defined in the module
 would catch it.
 
+### 26. Driver errors are structs, thrown errors are maps, and `as map` fails on the former
+Catching `sqlite.open` failing with `defer onerror(e)` and writing
+`e as map<str, any>` throws `annotation_mismatch`, because the sqlite driver
+throws a struct (`Error {type, msg, code, data, cause}`) while `throw {type:
+..., msg: ...}` throws a map. `e as {type: str, msg: str}` works for both. The
+language guide says the error is a map; naming the struct case, or one cast that
+accepts both, would avoid a surprise at exactly the place errors are handled.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

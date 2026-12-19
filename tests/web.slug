@@ -107,3 +107,12 @@ export val demoModeIsLabelled = fn() {
     test.assertTrue(has(body, "Demo: simulated organization"))
     test.assertFalse(has(body, "No data sources connected"))
 }
+
+@test
+export val healthCheckAnswersPlainOkFromTheDatabase = fn() {
+    val d = setup()
+    defer { sqlite.close(d) }
+    val r = get(app.handler(d), "/healthz") as {status: num}
+    test.assertEqual(r.status, 200)
+    test.assertEqual(text(r), "ok")
+}

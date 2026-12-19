@@ -164,3 +164,8 @@ export val anOuterFailureUndoesInnerUnitsToo = fn() {
     }, "boom")
     test.assertEqual(count(d), 0)
 }
+
+@test
+export val openingAnUnreachablePathExplainsItself = fn() {
+    test.assertThrows(fn() { db.open("/no/such/folder/adventure.db") }, "config")
+}

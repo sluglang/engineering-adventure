@@ -12,6 +12,14 @@ type ValueRow = {value: str}
  * Use ":memory:" for tests.
  */
 export val open = fn(path:str):sqlite.Database {
+    defer onerror(e) {
+        // The driver throws a struct, other code throws maps; both have type and msg.
+        val failure = e as {type: str, msg: str}
+        if (failure.type == "sqlite.error") {
+            throw {type: "config", msg: "cannot open the database at $path: ${failure.msg} (SQLite does not create directories; check that the folder exists and is writable)"}
+        }
+        throw e
+    }
     val db = sqlite.open(path)
     sqlite.exec(db, "PRAGMA foreign_keys = ON")
     if (path != ":memory:") { sqlite.query(db, "PRAGMA journal_mode = WAL") }

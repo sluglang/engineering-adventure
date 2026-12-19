@@ -84,6 +84,11 @@ export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:acce
         settings => admin.routes(db, settings, dataMode, context)
     }
     http.router(officeRoutes + [
+        ["GET", "/healthz", fn(request:http.Request):http.Response {
+            // Reads the database, so a proxy or orchestrator learns the data is reachable.
+            val ok = sqlite.query(db, "SELECT 1 AS ok") as list<{ok: num}>
+            {status: if (len(ok) == 1) { 200 } else { 503 }, headers: {"content-type": "text/plain; charset=utf-8", "cache-control": "no-store"}, body: "ok"}
+        }],
         ["GET", "/", fn(request:http.Request):http.Response { html(200, pages.home(context())) }],
         ["GET", "/activity", fn(request:http.Request):http.Response { html(200, pages.activityPage(context())) }],
         ["GET", "/guilds", fn(request:http.Request):http.Response { html(200, pages.guilds(context())) }],
