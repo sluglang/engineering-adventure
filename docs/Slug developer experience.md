@@ -245,6 +245,14 @@ interpolation, and the error ("unknown name") appears far from the cause when th
 text is a long fixture. `\$` works; a note next to the interpolation rule in the
 language guide would save the search.
 
+### 29. `slug.net.fetch` can only GET, which blocks OSV.dev's batch query
+OSV's `POST /v1/querybatch` (package and version in the body) is the only keyless
+way to ask for the advisories of an exact version. `fetch` has no method or body
+option. `slug.os.process` could run `curl -X POST`, but a project cannot import
+it directly (it is only a transitive dependency of `slug-net-fetch`). A `method`
+and `body` (and `headers`) option on `fetch` would unblock this, and items 27 and
+the User-Agent gap with it.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**
