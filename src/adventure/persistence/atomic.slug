@@ -11,7 +11,7 @@ val sqlite = import("slug.db.sqlite")
  * never parks cannot be interleaved with another task's use of the same
  * connection.
  */
-export val atomically = fn<T>(db:sqlite.Database, work:fn<T, sqlite.Database>):T {
+export val atomically = fn<T>(db:sqlite.Database, work:fn(sqlite.Database):T):T {
     sqlite.exec(db, "SAVEPOINT adventure_unit")
     defer onerror(error) {
         sqlite.exec(db, "ROLLBACK TO adventure_unit")

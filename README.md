@@ -17,7 +17,7 @@ fonts and icons, and no CDNs, Node toolchain or external services.
 
 ## Try it
 
-You need the Slug runner (`slug-vm 0.10.0`) and its native clutches; see the
+You need the Slug runner (`slug-vm 0.11.0`) and its native clutches; see the
 [Slug repository](https://github.com/sluglang/slug-rs). `slug-net-fetch` also
 needs `curl`.
 

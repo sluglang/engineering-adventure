@@ -61,7 +61,7 @@ val tokenIn = fn(request:http.Request):str {
     }
 }
 
-type Office = {db: sqlite.Database, settings: access.Settings, dataMode: str, context: fn<pages.Ctx>, reader: build.Reader}
+type Office = {db: sqlite.Database, settings: access.Settings, dataMode: str, context: fn():pages.Ctx, reader: build.Reader}
 
 type Visit = {session: access.Session, ctx: pages.Ctx, token: str}
 
@@ -427,7 +427,7 @@ val auditPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Answe
  */
 val expected:list<str> = ["admin", "promotion", "season", "applicability", "ledger", "domain", "expedition", "collector"]
 
-val refusalOf = fn(work:fn<any|nil>):str {
+val refusalOf = fn(work:fn():any|nil):str {
     defer onerror(e) {
         val failure = e as map<str, any>
         val kind = failure["type"] as str
@@ -443,7 +443,7 @@ val byOf = fn(visit:Visit):ops.By { {actor: visit.session.actor, now: visit.ctx.
 /**
  * Wraps a POST: a signed-in session and the right CSRF token, then the change.
  */
-val change = fn(office:Office, handle:fn<http.Answer, Visit, map<str, str>>):http.Handler {
+val change = fn(office:Office, handle:fn(Visit, map<str, str>):http.Answer):http.Handler {
     fn(request:http.Request):http.Response {
         match visitOf(office, request) {
             nil => redirect("/admin")
@@ -458,7 +458,7 @@ val change = fn(office:Office, handle:fn<http.Answer, Visit, map<str, str>>):htt
     }
 }
 
-val signedInPage = fn(office:Office, page:fn<http.Answer, Office, Visit, str, str>):http.Handler {
+val signedInPage = fn(office:Office, page:fn(Office, Visit, str, str):http.Answer):http.Handler {
     fn(request:http.Request):http.Response {
         match visitOf(office, request) {
             nil => redirect("/admin")
@@ -474,9 +474,9 @@ val login = fn(office:Office, error:str):http.Answer {
 /**
  * The routes of an open Office.
  */
-export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:str, context:fn<pages.Ctx>, reader:build.Reader):list<http.Route> {
+export val routes = fn(db:sqlite.Database, settings:access.Settings, dataMode:str, context:fn():pages.Ctx, reader:build.Reader):list<http.Route> {
     val office:Office = {db: db, settings: settings, dataMode: dataMode, context: context, reader: reader}
-    val finish = fn(visit:Visit, refusal:str, to:str, done:str, again:fn<http.Answer, str>):http.Answer {
+    val finish = fn(visit:Visit, refusal:str, to:str, done:str, again:fn(str):http.Answer):http.Answer {
         if (refusal == "") { redirect("$to?done=$done") } else { again(refusal) }
     }
     [

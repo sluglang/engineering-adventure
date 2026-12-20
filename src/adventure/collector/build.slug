@@ -26,7 +26,7 @@ val source = import("adventure.collector.source")
  */
 export type Fetched = {ok: bool, body: str, error: str, status: num}
 
-export type Fetch = fn<Fetched, str>
+export type Fetch = fn(str):Fetched
 
 /**
  * How a collection reads the network: the fetch function and the pause between

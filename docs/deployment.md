@@ -6,7 +6,7 @@ left for a separate discussion.
 
 ## What runs
 
-- Runner: `slug-vm 0.10.0` (full build). The application is a Slug project; the
+- Runner: `slug-vm 0.11.0` (full build). The application is a Slug project; the
   native clutches (`slug-db-sqlite`, `slug-crypto`, `slug-net-tcp`, `slug-io-fs`,
   `slug-random-secure`) must be present for the host's platform.
 - `curl` on the path, because the runner fetches pinned clutches with it (and

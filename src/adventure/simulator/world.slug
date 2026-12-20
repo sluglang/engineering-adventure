@@ -384,7 +384,7 @@ export val tick = fn(d:sqlite.Database, seed:num, tickNo:num, now:num):nil {
  * calling `afterTick` with the simulated time after the first observations and
  * after every tick, which is where a caller settles quests and awards XP.
  */
-export val run = fn(d:sqlite.Database, seed:num, ticks:num, startMs:num, tickMs:num, afterTick:fn<nil, num> = fn(now:num):nil { nil }):nil {
+export val run = fn(d:sqlite.Database, seed:num, ticks:num, startMs:num, tickMs:num, afterTick:fn(num):nil = fn(now:num):nil { nil }):nil {
     populate(d, seed, startMs)
     afterTick(startMs)
     range(1, ticks + 1) /> each(fn(i) {

@@ -204,7 +204,7 @@ val fromCompletions = fn(db:sqlite.Database, projectId:str, fallbackGuild:str, a
     }
     seasonsOf(done) /> map(fn(sid:str|nil):nil {
         val here = done /> filter(fn(d:Done):bool { d.seasonId == sid })
-        val firstWhere = fn(holds:fn<bool, Done>):Done|nil { find(here, holds) }
+        val firstWhere = fn(holds:fn(Done):bool):Done|nil { find(here, holds) }
         if (!earnedIn(awards, "giant-slayer", sid)) {
             match firstWhere(fn(d:Done):bool { d.baseXp >= policy.bigQuestXp }) {
                 nil => nil
@@ -291,7 +291,7 @@ val consumed = fn(awards:list<Award>):list<str> {
  * False when that cannot be concluded, so a stale aspect delays the award.
  */
 val noLegacyRemains = fn(c:evidence.Context, policy:policyModule.Policy):bool {
-    val clearOf = fn(s:state.State, remaining:fn<bool>):bool {
+    val clearOf = fn(s:state.State, remaining:fn():bool):bool {
         if (s.status == "not_applicable") { true } else if (!evidence.usable(s)) { false } else { !remaining() }
     }
     val jvmLegacy = fn():bool {

@@ -57,7 +57,7 @@ val oldestFirst = fn(items:list<observation.Observation>):list<observation.Obser
  * The earliest observation after the quest was discovered that is complete and
  * satisfies `holds`.
  */
-val firstAfter = fn(history:list<observation.Observation>, q:engine.Opportunity, holds:fn<bool, observation.Observation>):observation.Observation|nil {
+val firstAfter = fn(history:list<observation.Observation>, q:engine.Opportunity, holds:fn(observation.Observation):bool):observation.Observation|nil {
     find(oldestFirst(history), fn(o) { o.observedAt > q.discoveredAt && o.complete && holds(o) })
 }
 
@@ -82,7 +82,7 @@ val dependencyCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidenc
 
 val jvmCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
     val target = string.toInt(q.target) ?? 0
-    val parts:list<{name: str, level: fn<num, evidence.Jvm>}> = [
+    val parts:list<{name: str, level: fn(evidence.Jvm):num}> = [
         {name: "build_at_target", level: fn(j) { j.build }},
         {name: "compile_target_at_target", level: fn(j) { j.target }},
         {name: "runtime_at_target", level: fn(j) { j.runtime }}

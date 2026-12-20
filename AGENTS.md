@@ -15,7 +15,7 @@ failures before changing the environment.
   gamified engineering-improvement platform. The functional brief is
   `docs/Engineering Adventure.md`; it takes precedence over the Stitch
   mockups in `docs/ui/`.
-- Supported Slug revision and runner path: `slug-vm 0.10.0`;
+- Supported Slug revision and runner path: `slug-vm 0.11.0`;
   `/Users/evan/bin/slug/bin/slug` (release installation, `SLUG_HOME=/Users/evan/bin/slug`).
 - Required clutches and platform dependencies: `slug-core`, `slug-net-http`,
   `slug-net-tcp` (HTTP listener; must be pinned directly), `slug-db-sqlite`,

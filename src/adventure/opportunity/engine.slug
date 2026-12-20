@@ -286,7 +286,7 @@ export type Potential = {potentialXp: num, quests: num, unverifiableXp: num, unv
 type PotentialRow = {status: str, xp: num, n: num}
 
 val potentialFrom = fn(rows:list<PotentialRow>):Potential {
-    val sum = fn(statuses:list<str>, pick:fn<num, PotentialRow>):num {
+    val sum = fn(statuses:list<str>, pick:fn(PotentialRow):num):num {
         rows /> filter(fn(r) { contains(statuses, r.status) }) /> reduce(0, fn(acc:num, r:PotentialRow):num { acc + pick(r) })
     }
     {

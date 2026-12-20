@@ -231,7 +231,7 @@ throws a struct (`Error {type, msg, code, data, cause}`) while `throw {type:
 language guide says the error is a map; naming the struct case, or one cast that
 accepts both, would avoid a surprise at exactly the place errors are handled.
 
-### 27. `slug.net.fetch` returns only the body, so conditional requests are impossible
+### 27. (Resolved in 0.11.0) `slug.net.fetch` returns only the body, so conditional requests are impossible
 A polite collector wants `If-None-Match`/`ETag` and `Retry-After`, and the status
 and headers of a failed response. `fetch` returns bytes or a `Status {code}` error,
 with no header access and no way to send a header. `slug.os.process` could run
@@ -245,7 +245,7 @@ interpolation, and the error ("unknown name") appears far from the cause when th
 text is a long fixture. `\$` works; a note next to the interpolation rule in the
 language guide would save the search.
 
-### 29. `slug.net.fetch` can only GET, which blocks OSV.dev's batch query
+### 29. (Resolved in 0.11.0) `slug.net.fetch` can only GET, which blocks OSV.dev's batch query
 OSV's `POST /v1/querybatch` (package and version in the body) is the only keyless
 way to ask for the advisories of an exact version. `fetch` has no method or body
 option. `slug.os.process` could run `curl -X POST`, but a project cannot import
