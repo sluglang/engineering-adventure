@@ -8,6 +8,7 @@ val pom = import("adventure.collector.pom")
 val maven = import("adventure.collector.maven")
 val source = import("adventure.collector.source")
 val build = import("adventure.collector.build")
+val evidence = import("adventure.opportunity.evidence")
 val run = import("adventure.collector.run")
 val policyModule = import("adventure.policy.policy")
 
@@ -93,7 +94,7 @@ export val analysisResolvesVersionsAndLeavesParentManagedOnesOut = fn() {
     ])
     test.assertEqual(a.unresolved, ["org.springframework.boot:spring-boot-starter-web"])
     val j = a.jvm as maven.Jvm
-    test.assertEqual([j.build, j.target, j.runtime, j.inferred], ["17", "17", "17", ["runtime"]])
+    test.assertEqual([j.build, j.target], ["17", "17"])
     test.assertEqual((a.framework as maven.Framework).version, "4.2.0")
 }
 
@@ -180,6 +181,8 @@ export val collectingRecordsRealObservationsAndRunsAndIsRepeatable = fn() {
     test.assertEqual(inventory.origin, "real")
     test.assertEqual(observation.latest(d, "petclinic", "dependency_inventory", "simulated"), nil)
     test.assertEqual((observation.latest(d, "petclinic", "jvm_version", "real") as observation.Observation).payload.build, "17")
+    // A POM cannot say what the project runs on, so no runtime is recorded.
+    test.assertEqual((observation.latest(d, "petclinic", "jvm_version", "real") as observation.Observation).payload.runtime, nil)
     test.assertEqual((observation.latest(d, "petclinic", "framework_version", "real") as observation.Observation).payload.version, "4.2.0")
     val runs = sqlite.query(d, "SELECT kind, outcome FROM collection_run ORDER BY id") as list<{kind: str, outcome: str}>
     test.assertEqual(runs /> map(fn(r:{kind: str, outcome: str}):str { "${r.kind}:${r.outcome}" }), ["dependency_inventory:succeeded", "jvm_version:succeeded", "framework_version:succeeded"])
@@ -308,4 +311,15 @@ export val retiredProjectsAreNotCollected = fn() {
     test.assertEqual(run.due(d, 9999999999, 1), ["petclinic"])
     p.retireProject(d, "petclinic", 5)
     test.assertEqual(run.due(d, 9999999999, 1), [])
+}
+
+@test
+export val anUnknownRuntimeIsNotZeroAndNotLegacy = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    build.collect(d, s, 1000, serving({[base + "pom.xml"]: bootPom}), 0)
+    val o = observation.latest(d, "petclinic", "jvm_version", "real") as observation.Observation
+    test.assertEqual(evidence.jvmIn(o).runtime, 0)
+    test.assertEqual(evidence.lowestJvmIn(o), 17)
 }

@@ -1,6 +1,6 @@
 val sqlite = import("slug.db.sqlite")
 val string = import("slug.string")
-val {map, reduce, contains} = import("slug.std")
+val {map, filter, reduce, contains} = import("slug.std")
 val state = import("adventure.intelligence.state")
 val observation = import("adventure.intelligence.observation")
 val policyModule = import("adventure.policy.policy")
@@ -14,6 +14,10 @@ export type Dep = {name: str, version: str, direct: bool}
 export type Finding = {id: str, severity: str, rule: str, status: str}
 export type Advisory = {id: str, package: str, version: str, severity: str, fixedIn: list<str>, summary: str}
 export type Assessed = {name: str, version: str}
+/**
+ * Java levels. A `runtime` of 0 means the runtime is unknown: a POM says what a
+ * project is built for, not what it runs on, so real collectors leave it out.
+ */
 export type Jvm = {build: num, target: num, runtime: num}
 
 export val dependenciesIn = fn(o:observation.Observation):list<Dep> { o.payload.dependencies as list<Dep> }
@@ -28,12 +32,13 @@ export val fingerprintIn = fn(o:observation.Observation):str { o.payload.analysi
 
 export val jvmIn = fn(o:observation.Observation):Jvm {
     val level = fn(t:str):num { string.toInt(t) ?? 0 }
-    {build: level(o.payload.build as str), target: level(o.payload.target as str), runtime: level(o.payload.runtime as str)}
+    {build: level(o.payload.build as str), target: level(o.payload.target as str), runtime: level((o.payload.runtime ?? "") as str)}
 }
 
 export val lowestJvmIn = fn(o:observation.Observation):num {
     val j = jvmIn(o)
-    [j.build, j.target, j.runtime] /> reduce(j.build, fn(low:num, n:num):num { if (n < low) { n } else { low } })
+    // An unknown runtime does not make a project look legacy.
+    [j.build, j.target, j.runtime] /> filter(fn(n:num):bool { n > 0 }) /> reduce(j.build, fn(low:num, n:num):num { if (n < low) { n } else { low } })
 }
 
 /**

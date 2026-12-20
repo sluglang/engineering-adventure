@@ -484,7 +484,7 @@ export val project = fn(ctx:Ctx, id:str):str|nil {
         nil => nil
         o => {
             val j = evidence.jvmIn(o)
-            "Java: build ${j.build}, compile target ${j.target}, runtime ${j.runtime} (approved LTS ${ctx.policy.jvmApprovedLts})."
+            "Java: build ${j.build}, compile target ${j.target}, runtime ${if (j.runtime == 0) { "not observed" } else { "${j.runtime}" }} (approved LTS ${ctx.policy.jvmApprovedLts})."
         }
     }
     val findingLine = match c.findings.observation {

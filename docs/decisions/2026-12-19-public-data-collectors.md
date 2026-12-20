@@ -97,3 +97,13 @@ The starting set is approved. Hourly polling and 200 commits of backfill are the
 defaults, and both are configurable (`collectors.interval_minutes`,
 `collectors.backfill_commits`). Collection errors appear in the Office only;
 public pages show the age of the data.
+
+## Follow-up: the runtime Java level (2026-12-19)
+
+A POM states the build and compile levels, not the runtime. Decision (user):
+leave the runtime unknown for real data until there is a real source for it (a
+Dockerfile `FROM` line or a CI `java-version` setting). The collector records
+`build` and `target` only; the project page says "runtime not observed"; the
+`runtime_at_target` condition of a JVM migration quest stays unmet, so such a
+quest is partly satisfied and cannot complete from a POM change alone. An unknown
+runtime does not count as legacy.

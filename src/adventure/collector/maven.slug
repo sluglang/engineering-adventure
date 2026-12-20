@@ -14,7 +14,7 @@ val pom = import("adventure.collector.pom")
  */
 export type Found = {name: str, version: str, direct: bool}
 
-export type Jvm = {build: str, target: str, runtime: str, inferred: list<str>}
+export type Jvm = {build: str, target: str}
 
 export type Framework = {name: str, version: str}
 
@@ -93,8 +93,8 @@ val firstLevel = fn(candidates:list<str|nil>, properties:map<str, str>):str|nil 
 }
 
 /**
- * The Java level the POM declares. The runtime is not in a POM, so it is taken
- * to be the build level and the answer says so, rather than claiming it was seen.
+ * The Java level the POM declares. The runtime is not in a POM, so it is left
+ * unknown rather than assumed (record 2026-12-19-public-data-collectors).
  */
 val jvmOf = fn(root:pom.Pom, properties:map<str, str>):Jvm|nil {
     val p = properties
@@ -104,7 +104,7 @@ val jvmOf = fn(root:pom.Pom, properties:map<str, str>):Jvm|nil {
     if (build == nil && target == nil) { return nil }
     val b = (build ?? target) as str
     val t = (target ?? build) as str
-    {build: b, target: t, runtime: b, inferred: ["runtime"]}
+    {build: b, target: t}
 }
 
 val frameworkOf = fn(root:pom.Pom):Framework|nil {

@@ -127,7 +127,7 @@ export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<s
             observation.ingest(db, {
                 projectId: projectId, collector: collectorName, kind: "jvm_version", origin: "real",
                 observedAt: now, collectedAt: finishedAt, revision: nil, complete: true,
-                payload: {build: j.build, target: j.target, runtime: j.runtime, inferred: j.inferred as json.Json}
+                payload: {build: j.build, target: j.target}
             })
             collection.recordSuccess(db, projectId, collectorName, "jvm_version", "real", now, finishedAt)
             "Java ${j.build}"
