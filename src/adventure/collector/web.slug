@@ -6,26 +6,21 @@ val build = import("adventure.collector.build")
 /**
  * The one place collectors touch the network. Reads a public address over
  * HTTPS with `curl` (via slug.net.fetch): no credentials, no cookies, a size
- * limit and a time limit. Every failure, including text that is not UTF-8,
- * becomes a short, credential-free sentence and a status code (0 when there
- * was no HTTP answer); nothing here throws.
+ * limit and a time limit, and an honest User-Agent. Every failure, including
+ * text that is not UTF-8, becomes a short, credential-free sentence and a
+ * status code (0 when there was no HTTP answer); nothing here throws.
  */
 export val maxBytes:num = 2 * 1024 * 1024
 
 export val timeoutMs:num = 30000
 
-val refused = fn(error:any):build.Fetched {
-    defer onerror(e) { return {ok: false, body: "", error: "the request failed", status: 0} }
-    val code = (error as {code: num}).code
-    {ok: false, body: "", error: "HTTP $code", status: code}
-}
+/**
+ * Sent with every request so a host can tell who is reading it.
+ */
+export val userAgent:str = "engineering-adventure-collector"
 
-val unreadable = fn(error:any):build.Fetched {
-    val text = "$error"
-    val msg = if (len(string.split(text, "imed")) > 1) { "timed out" }
-              else if (len(string.split(text, "NoCurl")) > 1) { "curl is not installed" }
-              else { "the request failed" }
-    {ok: false, body: "", error: msg, status: 0}
+val options = fn() {
+    {maxBytes: maxBytes, timeoutMs: timeoutMs, headers: {"user-agent": userAgent, "accept": "text/plain, application/xml, application/json, */*"}}
 }
 
 val decode = fn(bytes:bytes):build.Fetched {
@@ -33,16 +28,26 @@ val decode = fn(bytes:bytes):build.Fetched {
     {ok: true, body: string.fromBytes(bytes), error: "", status: 200}
 }
 
+val failure = fn(error:any):build.Fetched {
+    val text = "$error"
+    val msg = if (len(string.split(text, "TimedOut")) > 1) { "timed out" }
+              else if (len(string.split(text, "NoCurl")) > 1) { "curl is not installed" }
+              else if (len(string.split(text, "TooLarge")) > 1) { "the file is larger than the limit" }
+              else { "the request failed" }
+    {ok: false, body: "", error: msg, status: 0}
+}
+
 /**
- * Reads the text at `url`.
+ * Reads the text at `url`. A status of 400 or more comes back with its code;
+ * 403 and 429 are the host asking us to slow down.
  */
 export val get = fn(url:str):build.Fetched {
     defer onerror(e) { return {ok: false, body: "", error: "the request failed", status: 0} }
-    match fetch.fetch(url, {maxBytes: maxBytes, timeoutMs: timeoutMs}) {
-        {value}: Result.Ok => decode(value)
-        {error}: Result.Error => {
-            val text = "$error"
-            if (len(string.split(text, "code")) > 1) { refused(error) } else { unreadable(error) }
+    match fetch.get(url, options()) {
+        {value}: Result.Ok => {
+            if (value.status >= 400) { {ok: false, body: "", error: "HTTP ${value.status}", status: value.status} }
+            else { decode(value.body) }
         }
+        {error}: Result.Error => failure(error)
     }
 }
