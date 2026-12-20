@@ -95,9 +95,8 @@ Off by default. Switch on with `collectors.enabled = true` (or
 (1000) apart, at most `collectors.max_files` (60) POMs per source, and every
 attempt is a collection run visible in the Office (`/admin/sources`). Sources are
 public GitHub repositories added there; the host is fixed to
-`raw.githubusercontent.com`. No token is used. The runner's `slug.net.fetch` cannot
-send conditional-request headers, so the courtesy is the slow default interval and
-the pause, not ETags. Dependencies whose versions come from a parent or BOM are not
+`raw.githubusercontent.com`. No token is used. Conditional requests (ETag, `Retry-After`) are not implemented yet, so the
+courtesy is the slow default interval and the pause. Dependencies whose versions come from a parent or BOM are not
 read yet, so Spring Boot applications show few dependency quests (see the record).
 A project with several sources is read as one inventory (the union; the first
 source wins for an artifact both name). An HTTP 403 or 429 stops the read and the

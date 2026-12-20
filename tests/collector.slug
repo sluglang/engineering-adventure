@@ -387,3 +387,24 @@ export val anAdvisoryServiceFailureRecordsARunAndLeavesEarlierDataAlone = fn() {
     val failures = sqlite.query(d, "SELECT error FROM collection_run WHERE kind = 'vulnerability' AND outcome = 'failed'") as list<{error: str}>
     test.assertEqual(failures /> map(fn(r:{error: str}):str { r.error }), ["advisory service: HTTP 503"])
 }
+
+@test
+export val aPartialInventoryNeverPaysAVulnerabilityQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "petclinic", "org/repo", "main", "", 1)
+    source.add(d, "petclinic", "org/other", "main", "", 2)
+    val answer = "{\"results\": [{}, {\"vulns\": [{\"id\": \"GHSA-test-0001\", \"modified\": \"2026-01-01T00:00:00Z\"}]}, {}, {}]}"
+    val other = "https://raw.githubusercontent.com/org/other/main/pom.xml"
+    val both = osvReader({[base + "pom.xml"]: bootPom, [other]: secondPom}, answer)
+    run.collectAndSettle(d, "petclinic", 1000, both, policyModule.defaults())
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM opportunity WHERE category = 'vulnerability' AND status = 'available'") as list<{n: num}>)[0].n, 1)
+    // The first source is unreachable: the inventory is partial and lacks jackson-databind.
+    val half = osvReader({[other]: secondPom}, "{\"results\": [{}, {}]}")
+    run.collectAndSettle(d, "petclinic", 5000, half, policyModule.defaults())
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).complete, false)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM opportunity WHERE category = 'vulnerability' AND status = 'available'") as list<{n: num}>)[0].n, 1)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM xp_ledger") as list<{n: num}>)[0].n, 0)
+    val failures = sqlite.query(d, "SELECT error FROM collection_run WHERE kind = 'vulnerability' AND outcome = 'failed'") as list<{error: str}>
+    test.assertEqual(len(failures), 1)
+}

@@ -110,6 +110,10 @@ export val collect = fn(db:sqlite.Database, projectId:str, now:num, reader:build
     val none:Report = {projectId: projectId, assessed: 0, advisories: 0, failure: nil}
     val inventory = observation.latest(db, projectId, "dependency_inventory", "real")
     if (inventory == nil) { return none }
+    // A partial inventory lacks packages, and their advisories would seem to vanish.
+    if (!(inventory as observation.Observation).complete) {
+        return failed(db, projectId, now, "the dependency inventory is incomplete, so advisories were not checked")
+    }
     val deps = evidence.dependenciesIn(inventory as observation.Observation)
     if (len(deps) == 0) { return none }
     val queries:list<Query> = deps /> map(fn(d:evidence.Dep):Query { {package: {name: d.name, ecosystem: "Maven"}, version: d.version} })
