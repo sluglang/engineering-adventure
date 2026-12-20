@@ -9,6 +9,7 @@ val maven = import("adventure.collector.maven")
 val source = import("adventure.collector.source")
 val build = import("adventure.collector.build")
 val evidence = import("adventure.opportunity.evidence")
+val osv = import("adventure.collector.osv")
 val run = import("adventure.collector.run")
 val policyModule = import("adventure.policy.policy")
 
@@ -236,11 +237,11 @@ export val duenessFollowsTheLastAttemptSoFailuresRetryLaterNotAtOnce = fn() {
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
     val hour = 3600000
     test.assertEqual(run.due(d, 5 * hour, hour), ["petclinic"])
-    test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: serving({}), pauseMs: 0}, policyModule.defaults()), 1)
+    test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: serving({}), pauseMs: 0, post: build.refusePost}, policyModule.defaults()), 1)
     test.assertEqual(run.due(d, 5 * hour + 1000, hour), [])
     test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, false)
     test.assertEqual(len(run.due(d, 6 * hour + 5000, hour)), 1)
-    test.assertEqual(run.runDue(d, 6 * hour + 5000, hour, {fetch: serving({[base + "pom.xml"]: bootPom}), pauseMs: 0}, policyModule.defaults()), 1)
+    test.assertEqual(run.runDue(d, 6 * hour + 5000, hour, {fetch: serving({[base + "pom.xml"]: bootPom}), pauseMs: 0, post: build.refusePost}, policyModule.defaults()), 1)
     test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, true)
 }
 
@@ -254,7 +255,7 @@ export val severalSourcesOfOneProjectGiveOneInventoryWithBoth = fn() {
     source.add(d, "petclinic", "org/repo", "main", "", 1)
     source.add(d, "petclinic", "org/other", "main", "", 2)
     val fetch = serving({[base + "pom.xml"]: firstPom, ["https://raw.githubusercontent.com/org/other/main/pom.xml"]: secondPom})
-    val report = run.collectAndSettle(d, "petclinic", 1000, {fetch: fetch, pauseMs: 0}, policyModule.defaults())
+    val report = run.collectAndSettle(d, "petclinic", 1000, {fetch: fetch, pauseMs: 0, post: build.refusePost}, policyModule.defaults())
     test.assertEqual([report.dependencies, report.jvm, report.failure], [2, "Java 17", nil])
     val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
     test.assertEqual(inventory.complete, true)
@@ -262,7 +263,7 @@ export val severalSourcesOfOneProjectGiveOneInventoryWithBoth = fn() {
     test.assertEqual((inventory.payload.dependencies as list<{name: str, version: str}>) /> map(fn(x:{name: str, version: str}):str { "${x.name}=${x.version}" }), ["x:one=1.0", "x:two=2.0"])
     test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM observation WHERE kind = 'dependency_inventory'") as list<{n: num}>)[0].n, 1)
     // One source failing makes the inventory partial rather than replacing it with half of it.
-    run.collectAndSettle(d, "petclinic", 5000, {fetch: serving({[base + "pom.xml"]: firstPom}), pauseMs: 0}, policyModule.defaults())
+    run.collectAndSettle(d, "petclinic", 5000, {fetch: serving({[base + "pom.xml"]: firstPom}), pauseMs: 0, post: build.refusePost}, policyModule.defaults())
     val later = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
     test.assertEqual(later.complete, false)
 }
@@ -297,7 +298,7 @@ export val aThrowingFetchBecomesAFailedRunAndTheNextProjectIsStillRead = fn() {
         // A fetch function should not throw; if one does, the run is recorded as failed.
         throw {type: "boom", msg: "disk on fire"}
     }
-    test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: fetch, pauseMs: 0}, policyModule.defaults()), 2)
+    test.assertEqual(run.runDue(d, 5 * hour, hour, {fetch: fetch, pauseMs: 0, post: build.refusePost}, policyModule.defaults()), 2)
     val failed = sqlite.query(d, "SELECT project_id, error FROM collection_run WHERE outcome = 'failed' ORDER BY project_id, id") as list<{project_id: str, error: str}>
     test.assertEqual(failed /> map(fn(r:{project_id: str, error: str}):str { r.project_id }), ["petclinic", "petclinic", "second", "second"])
     test.assertEqual(failed[0].error, "collection failed: disk on fire")
@@ -322,4 +323,67 @@ export val anUnknownRuntimeIsNotZeroAndNotLegacy = fn() {
     val o = observation.latest(d, "petclinic", "jvm_version", "real") as observation.Observation
     test.assertEqual(evidence.jvmIn(o).runtime, 0)
     test.assertEqual(evidence.lowestJvmIn(o), 17)
+}
+
+val osvBase = "https://api.osv.dev/v1/vulns/"
+
+val advisoryText = "{\"id\": \"GHSA-test-0001\", \"summary\": \"A test advisory\", \"database_specific\": {\"severity\": \"HIGH\"},
+  \"affected\": [{\"package\": {\"name\": \"com.fasterxml.jackson.core:jackson-databind\", \"ecosystem\": \"Maven\"}, \"ranges\": [{\"type\": \"ECOSYSTEM\", \"events\": [{\"introduced\": \"0\"}, {\"fixed\": \"2.15.5\"}]}]}]}"
+
+// A fake OSV: every query for jackson-databind finds the one advisory; detail reads are counted.
+val osvReader = fn(files:map<str, str>, answer:str):build.Reader {
+    {
+        fetch: fn(url:str):build.Fetched {
+            if (url == osvBase + "GHSA-test-0001") {
+                {ok: true, body: advisoryText, error: "", status: 200}
+            } else { serving(files)(url) }
+        },
+        post: fn(url:str, body:str):build.Fetched {
+            if (url != "https://api.osv.dev/v1/querybatch") { return {ok: false, body: "", error: "wrong address", status: 0} }
+            {ok: true, body: answer, error: "", status: 200}
+        },
+        pauseMs: 0
+    }
+}
+
+@test
+export val advisoriesBecomeARealObservationAndAVulnerabilityQuest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "petclinic", "org/repo", "main", "", 1)
+    // The inventory lists webjars-locator-lite first and jackson-databind second.
+    val answer = "{\"results\": [{}, {\"vulns\": [{\"id\": \"GHSA-test-0001\", \"modified\": \"2026-01-01T00:00:00Z\"}]}]}"
+    val reader = osvReader({[base + "pom.xml"]: bootPom}, answer)
+    run.collectAndSettle(d, "petclinic", 1000, reader, policyModule.defaults())
+    val o = observation.latest(d, "petclinic", "vulnerability", "real") as observation.Observation
+    test.assertEqual(o.collector, "osv")
+    val found = o.payload.advisories as list<{id: str, package: str, version: str, severity: str, fixedIn: list<str>, summary: str}>
+    test.assertEqual(len(found), 1)
+    test.assertEqual([found[0].package, found[0].version, found[0].severity, found[0].fixedIn], ["com.fasterxml.jackson.core:jackson-databind", "2.15.4", "high", ["2.15.5"]])
+    test.assertEqual(len(o.payload.assessed as list<{name: str}>), 2)
+    // The quest exists, with the severity's XP (75 for high).
+    val quests = sqlite.query(d, "SELECT category, size, base_xp FROM opportunity WHERE category = 'vulnerability'") as list<{category: str, size: str, base_xp: num}>
+    test.assertEqual(len(quests), 1)
+    test.assertEqual(quests[0].base_xp, 75)
+    // A second run reads no advisory again: the details are kept.
+    run.collectAndSettle(d, "petclinic", 2000, reader, policyModule.defaults())
+    test.assertEqual((sqlite.query(d, "SELECT fetched_at FROM advisory_detail") as list<{fetched_at: num}>)[0].fetched_at, 1000)
+}
+
+@test
+export val anAdvisoryServiceFailureRecordsARunAndLeavesEarlierDataAlone = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val down:build.Reader = {
+        fetch: serving({[base + "pom.xml"]: bootPom}),
+        post: fn(url:str, body:str):build.Fetched { {ok: false, body: "", error: "HTTP 503", status: 503} },
+        pauseMs: 0
+    }
+    run.collectAndSettle(d, "petclinic", 1000, down, policyModule.defaults())
+    test.assertEqual(observation.latest(d, "petclinic", "vulnerability", "real"), nil)
+    // The build-file observation still stands, and the failure is on record.
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).complete, true)
+    val failures = sqlite.query(d, "SELECT error FROM collection_run WHERE kind = 'vulnerability' AND outcome = 'failed'") as list<{error: str}>
+    test.assertEqual(failures /> map(fn(r:{error: str}):str { r.error }), ["advisory service: HTTP 503"])
 }

@@ -38,6 +38,24 @@ val failure = fn(error:any):build.Fetched {
 }
 
 /**
+ * Sends `body` as JSON and reads the text of the answer. Used only for the
+ * advisory query, which carries package names and versions already public in
+ * the repositories being read.
+ */
+export val post = fn(url:str, body:str):build.Fetched {
+    defer onerror(e) { return {ok: false, body: "", error: "the request failed", status: 0} }
+    val o = options()
+    val withType = {maxBytes: o.maxBytes, timeoutMs: o.timeoutMs, headers: {"user-agent": userAgent, "content-type": "application/json", "accept": "application/json"}}
+    match fetch.post(url, body, withType) {
+        {value}: Result.Ok => {
+            if (value.status >= 400) { {ok: false, body: "", error: "HTTP ${value.status}", status: value.status} }
+            else { decode(value.body) }
+        }
+        {error}: Result.Error => failure(error)
+    }
+}
+
+/**
  * Reads the text at `url`. A status of 400 or more comes back with its code;
  * 403 and 429 are the host asking us to slow down.
  */

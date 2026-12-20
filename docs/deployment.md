@@ -103,8 +103,12 @@ A project with several sources is read as one inventory (the union; the first
 source wins for an artifact both name). An HTTP 403 or 429 stops the read and the
 next attempt waits for the interval. A collection already running when the server
 is stopped finishes first (up to about a minute for a large repository), then the
-process exits; nothing is left half written. Requests carry curl's default
-User-Agent, because `slug.net.fetch` cannot set headers.
+process exits; nothing is left half written. Requests carry the User-Agent
+`engineering-adventure-collector`. After each build-file read, the project's
+dependency versions (public package names and versions only) are sent to
+`api.osv.dev` to find advisories; advisory details are cached in the database and
+read again only when OSV says they changed. If OSV is unreachable the run is
+recorded as failed and earlier data stands. Advisory ids show only in the Office.
 Quests need approved targets in the policy file for the dependencies you care
 about (`adventure.policy`).
 

@@ -72,7 +72,10 @@ failures before changing the environment.
     validated), `build.slug` (reads POMs one at a time with a pause and a file limit,
     records `real` observations and collection runs; `Reader` = fetch + pause so
     tests never touch the network), `web.slug` (the only network code,
-    `slug.net.fetch`), `run.slug` (due sources, `collectAndSettle` = collect then
+    `slug.net.fetch`: `get`/`post` with the User-Agent `engineering-adventure-collector`),
+    `osv.slug` (OSV.dev batch query on the latest real inventory, advisory details
+    cached in `advisory_detail`, migration 17; writes `real` `vulnerability`
+    observations, never from a partial answer), `run.slug` (due sources, `collectAndSettle` = collect then
     `completion.cycle`). Timer in `main.slug` (live mode, `[collectors] enabled`);
     Office page `/admin/sources` (add, remove, collect now). In Slug strings `\$`
     writes a literal dollar sign, needed for `\${...}` in POM fixtures.

@@ -156,5 +156,12 @@ export val all:list<Migration> = [
             "CREATE TABLE project_source (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id TEXT NOT NULL REFERENCES project(id), provider TEXT NOT NULL CHECK (provider IN ('github')), repo TEXT NOT NULL, ref TEXT NOT NULL, path TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, removed_at INTEGER)",
             "CREATE UNIQUE INDEX project_source_unique ON project_source (project_id, provider, repo, ref, path) WHERE removed_at IS NULL"
         ]
+    },
+    {
+        version: 17,
+        name: "advisory-cache",
+        statements: [
+            "CREATE TABLE advisory_detail (id TEXT PRIMARY KEY, modified TEXT NOT NULL, severity TEXT NOT NULL, summary TEXT NOT NULL, fixes TEXT NOT NULL, fetched_at INTEGER NOT NULL)"
+        ]
     }
 ]

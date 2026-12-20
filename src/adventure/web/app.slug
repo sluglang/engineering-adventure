@@ -67,7 +67,7 @@ val found = fn(page:str|nil, dataMode:str):http.Response {
  * The routes. In demo mode pages are drawn at the simulated clock and read the
  * simulated observations; otherwise they use real time and real observations.
  */
-export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:access.Settings|nil = nil, reader:build.Reader = {fetch: web.get, pauseMs: 1000}):http.Handler {
+export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:access.Settings|nil = nil, reader:build.Reader = {fetch: web.get, post: web.post, pauseMs: 1000}):http.Handler {
     val demo = dataMode == demoMode
     val policy = policyModule.load(policyModule.configuredPath())
     val freshness = state.policyFromConfig()

@@ -2,6 +2,7 @@ val sqlite = import("slug.db.sqlite")
 val {map, filter, reduce, contains} = import("slug.std")
 val source = import("adventure.collector.source")
 val build = import("adventure.collector.build")
+val osv = import("adventure.collector.osv")
 val collection = import("adventure.intelligence.collection")
 val portfolio = import("adventure.domain.portfolio")
 val completion = import("adventure.opportunity.completion")
@@ -46,6 +47,17 @@ export val due = fn(db:sqlite.Database, now:num, intervalMs:num):list<str> {
     })
 }
 
+val advisories = fn(db:sqlite.Database, projectId:str, now:num, reader:build.Reader):nil {
+    defer onerror(e) {
+        val msg = (e as {type: str, msg: str}).msg
+        defer onerror(again) { return nil }
+        collection.recordFailure(db, projectId, "osv", "vulnerability", "real", now, now, "collection failed: $msg")
+        return nil
+    }
+    osv.collect(db, projectId, now, reader)
+    nil
+}
+
 /**
  * Collects one project from all of its sources and then lets the game react to
  * what was found: quests are discovered, settled and awarded for the project,
@@ -69,6 +81,8 @@ export val collectAndSettle = fn(db:sqlite.Database, projectId:str, now:num, rea
         return failed
     }
     val report = build.collectProject(db, projectId, source.forProject(db, projectId), now, reader.fetch, reader.pauseMs)
+    // Advisories are a separate service; its being down must not stop the game from reacting to the build files.
+    advisories(db, projectId, now, reader)
     completion.cycle(db, projectId, "real", now, policy)
     report
 }

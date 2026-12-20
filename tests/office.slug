@@ -46,7 +46,7 @@ val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), 
 type Entry = {handle: http.Handler, cookie: str, csrf: str}
 
 // Signs in and reads the CSRF token back from the page.
-val enter = fn(d:sqlite.Database, reader:build.Reader = {fetch: fn(url:str):build.Fetched { {ok: false, body: "", error: "no network in tests", status: 0} }, pauseMs: 0}):Entry {
+val enter = fn(d:sqlite.Database, reader:build.Reader = {fetch: fn(url:str):build.Fetched { {ok: false, body: "", error: "no network in tests", status: 0} }, pauseMs: 0, post: build.refusePost}):Entry {
     val h = app.handler(d, app.liveMode, settings, reader)
     val r = send(h, "POST", "/admin/login", "", "name=Morgan&key=$key")
     test.assertEqual(r.status, 303)
@@ -341,7 +341,7 @@ export val sourcesAreAddedCollectedAndRemovedWithoutTouchingTheNetwork = fn() {
         fetch: fn(url:str):build.Fetched {
             if (url == "https://raw.githubusercontent.com/org/repo/main/pom.xml") { {ok: true, body: pom, error: "", status: 200} } else { {ok: false, body: "", error: "HTTP 404", status: 404} }
         },
-        pauseMs: 0
+        pauseMs: 0, post: build.refusePost
     }
     val e = enter(d, reader)
     test.assertEqual(send(e.handle, "GET", "/admin/sources", e.cookie).status, 200)

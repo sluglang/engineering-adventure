@@ -1,0 +1,160 @@
+val sqlite = import("slug.db.sqlite")
+val json = import("slug.fmt.json")
+val time = import("slug.time")
+val string = import("slug.string")
+val {map, filter, reduce, contains} = import("slug.std")
+val observation = import("adventure.intelligence.observation")
+val collection = import("adventure.intelligence.collection")
+val evidence = import("adventure.opportunity.evidence")
+val build = import("adventure.collector.build")
+
+/**
+ * The advisory collector (record 2026-12-19-vulnerability-quests): asks OSV.dev
+ * which advisories affect the exact package versions in a project's latest
+ * dependency inventory, and records the answer as a `vulnerability` observation.
+ *
+ * OSV's batch query answers with advisory identifiers only, so each advisory's
+ * details (severity, fixed versions, summary) are read once and kept in
+ * `advisory_detail`, read again only when OSV says the advisory was modified.
+ * A run that cannot get everything it needs records a failure and an
+ * observation is never written from half an answer: an incomplete list would
+ * look like advisories vanishing.
+ */
+val collectorName = "osv"
+
+val host = "https://api.osv.dev"
+
+/**
+ * Packages per batch request, and the most advisory details read in one run;
+ * what is read is kept, so a project with many advisories finishes over runs.
+ */
+val batchSize:num = 200
+export val detailLimit:num = 150
+
+export type Report = {projectId: str, assessed: num, advisories: num, failure: str|nil}
+
+type Hit = {id: str, modified: str}
+type Detail = {id: str, modified: str, severity: str, summary: str, fixes: map<str, list<str>>}
+type DetailRow = {id: str, modified: str, severity: str, summary: str, fixes: str}
+type Query = {package: {name: str, ecosystem: str}, version: str}
+type Asking = {pairs: list<Pair>, problem: str|nil}
+type Walk = {pairs: list<Pair>, i: num, paged: bool}
+type Pair = {name: str, version: str, id: str, modified: str}
+
+val failed = fn(db:sqlite.Database, projectId:str, now:num, why:str):Report {
+    collection.recordFailure(db, projectId, collectorName, "vulnerability", "real", now, now, why)
+    {projectId: projectId, assessed: 0, advisories: 0, failure: why}
+}
+
+val cached = fn(db:sqlite.Database, id:str):Detail|nil {
+    val rows = sqlite.query(db, "SELECT id, modified, severity, summary, fixes FROM advisory_detail WHERE id = ?", id) as list<DetailRow>
+    match rows {
+        [r, ..._] => {id: r.id, modified: r.modified, severity: r.severity, summary: r.summary, fixes: json.parse(r.fixes) as map<str, list<str>>}
+        _ => nil
+    }
+}
+
+val remember = fn(db:sqlite.Database, d:Detail, now:num):nil {
+    sqlite.exec(db, "INSERT OR REPLACE INTO advisory_detail (id, modified, severity, summary, fixes, fetched_at) VALUES (?, ?, ?, ?, ?, ?)",
+        d.id, d.modified, d.severity, d.summary, json.stringify(d.fixes as json.Json), now)
+    nil
+}
+
+/**
+ * Reads what OSV's advisory record says: the rating GitHub reviewers gave it
+ * (low, moderate, high, critical; unknown if none) and, per package, the
+ * versions that fix it.
+ */
+val detailOf = fn(text:str, modified:str):Detail {
+    val doc = json.parse(text) as map<str, json.Json>
+    val specific = (doc["database_specific"] ?? {}) as map<str, json.Json>
+    val rating = match specific["severity"] { nil => "unknown"; s => string.lower("$s") }
+    val affected = (doc["affected"] ?? []) as list<map<str, json.Json>>
+    val fixes = affected /> reduce({}, fn(acc:map<str, list<str>>, a:map<str, json.Json>):map<str, list<str>> {
+        val name = ((a["package"] ?? {}) as map<str, json.Json>)["name"]
+        if (name == nil) { return acc }
+        val events = ((a["ranges"] ?? []) as list<map<str, json.Json>>) /> reduce([], fn(es:list<str>, r:map<str, json.Json>):list<str> {
+            es + (((r["events"] ?? []) as list<map<str, json.Json>>) /> filter(fn(e:map<str, json.Json>):bool { e["fixed"] != nil }) /> map(fn(e:map<str, json.Json>):str { "${e["fixed"]}" }))
+        })
+        val key = "$name"
+        acc + {[key]: (acc[key] ?? []) + events}
+    })
+    {id: "${doc["id"]}", modified: modified, severity: rating, summary: "${doc["summary"] ?? ""}", fixes: fixes}
+}
+
+val chunks = fn(items:list<Query>):list<list<Query>> {
+    val go = fn(rest:list<Query>, done:list<list<Query>>):list<list<Query>> {
+        if (len(rest) == 0) { done }
+        else if (len(rest) <= batchSize) { done :+ rest }
+        else { recur(rest[batchSize:len(rest)], done :+ rest[0:batchSize]) }
+    }
+    go(items, [])
+}
+
+/**
+ * Reads one advisory from OSV and keeps it. Returns why it could not, or nil.
+ */
+val readDetail = fn(db:sqlite.Database, id:str, modified:str, now:num, reader:build.Reader):str|nil {
+    time.sleepMs(reader.pauseMs)
+    val answer = reader.fetch(host + "/v1/vulns/" + id)
+    if (!answer.ok) { return "advisory service: ${answer.error}" }
+    remember(db, detailOf(answer.body, modified), now)
+    nil
+}
+
+/**
+ * Collects once for a project, from its latest real dependency inventory.
+ * With no inventory there is nothing to ask about and nothing is recorded.
+ */
+export val collect = fn(db:sqlite.Database, projectId:str, now:num, reader:build.Reader):Report {
+    val none:Report = {projectId: projectId, assessed: 0, advisories: 0, failure: nil}
+    val inventory = observation.latest(db, projectId, "dependency_inventory", "real")
+    if (inventory == nil) { return none }
+    val deps = evidence.dependenciesIn(inventory as observation.Observation)
+    if (len(deps) == 0) { return none }
+    val queries:list<Query> = deps /> map(fn(d:evidence.Dep):Query { {package: {name: d.name, ecosystem: "Maven"}, version: d.version} })
+    // One batch request at a time, in order; OSV answers each query in turn.
+    val start:Asking = {pairs: [], problem: nil}
+    val asked = chunks(queries) /> reduce(start, fn(acc:Asking, batch:list<Query>):Asking {
+        if (acc.problem != nil) { return acc }
+        time.sleepMs(reader.pauseMs)
+        val answer = reader.post(host + "/v1/querybatch", json.stringify({queries: batch as json.Json}))
+        if (!answer.ok) { return acc + {problem: "advisory service: ${answer.error}"} }
+        val results = ((json.parse(answer.body) as map<str, json.Json>)["results"] ?? []) as list<map<str, json.Json>>
+        if (len(results) != len(batch)) { return acc + {problem: "advisory service: answered ${len(results)} of ${len(batch)} queries"} }
+        val first:Walk = {pairs: acc.pairs, i: 0, paged: false}
+        val found = results /> reduce(first, fn(r:Walk, one:map<str, json.Json>):Walk {
+            val q = batch[r.i]
+            val hits = (one["vulns"] ?? []) as list<Hit>
+            {pairs: r.pairs + (hits /> map(fn(h:Hit):Pair { {name: q.package.name, version: q.version, id: h.id, modified: h.modified} })), i: r.i + 1, paged: r.paged || one["next_page_token"] != nil}
+        })
+        {pairs: found.pairs, problem: if (found.paged) { "advisory service: too many advisories for one package" } else { nil }}
+    })
+    if (asked.problem != nil) { return failed(db, projectId, now, asked.problem as str) }
+    // Read each advisory's details once, only when new or modified.
+    val ids = asked.pairs /> reduce([], fn(acc:list<str>, p:Pair):list<str> { if (contains(acc, p.id)) { acc } else { acc :+ p.id } })
+    val modifiedOf = fn(id:str):str { (asked.pairs /> filter(fn(p:Pair):bool { p.id == id }))[0].modified }
+    val stale = ids /> filter(fn(id:str):bool {
+        match cached(db, id) { nil => true; c => c.modified != modifiedOf(id) }
+    })
+    if (len(stale) > detailLimit) {
+        stale[0:detailLimit] /> map(fn(id:str):str|nil { readDetail(db, id, modifiedOf(id), now, reader) })
+        return failed(db, projectId, now, "advisory details are still being read (${len(stale)} to go); they are kept, so the next run continues")
+    }
+    val reads = stale /> map(fn(id:str):str|nil { readDetail(db, id, modifiedOf(id), now, reader) })
+    val bad = reads /> filter(fn(r:str|nil):bool { r != nil })
+    if (len(bad) > 0) { return failed(db, projectId, now, bad[0] as str) }
+    val advisories:list<json.Json> = asked.pairs /> map(fn(p:Pair):json.Json {
+        val d = cached(db, p.id) as Detail
+        {id: p.id, package: p.name, version: p.version, severity: d.severity, fixedIn: (d.fixes[p.name] ?? []) as json.Json, summary: d.summary}
+    })
+    val assessed:list<json.Json> = deps /> map(fn(d:evidence.Dep):json.Json { {name: d.name, version: d.version} })
+    observation.ingest(db, {
+        projectId: projectId, collector: collectorName, kind: "vulnerability", origin: "real",
+        observedAt: now, collectedAt: now + 1, revision: nil, complete: true,
+        payload: {assessed: assessed, advisories: advisories}
+    })
+    collection.recordSuccess(db, projectId, collectorName, "vulnerability", "real", now, now + 1)
+    {projectId: projectId, assessed: len(deps), advisories: len(advisories), failure: nil}
+}
+

@@ -32,7 +32,12 @@ export type Fetch = fn(str):Fetched
  * How a collection reads the network: the fetch function and the pause between
  * requests. Tests pass a fake; the application passes the real one.
  */
-export type Reader = {fetch: Fetch, pauseMs: num}
+export type Reader = {fetch: Fetch, post: fn(str, str):Fetched, pauseMs: num}
+
+/**
+ * A `post` for readers that must not send anything (tests that only read files).
+ */
+export val refusePost = fn(url:str, body:str):Fetched { {ok: false, body: "", error: "posting is not available", status: 0} }
 
 export type Report = {projectId: str, files: num, dependencies: num, unresolved: num, jvm: str|nil, failure: str|nil}
 
