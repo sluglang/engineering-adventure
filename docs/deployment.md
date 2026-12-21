@@ -95,8 +95,13 @@ Off by default. Switch on with `collectors.enabled = true` (or
 (1000) apart, at most `collectors.max_files` (60) POMs per source, and every
 attempt is a collection run visible in the Office (`/admin/sources`). Sources are
 public GitHub repositories added there; the host is fixed to
-`raw.githubusercontent.com`. No token is used. Conditional requests (ETag, `Retry-After`) are not implemented yet, so the
-courtesy is the slow default interval and the pause. Versions a project leaves to its parent or an imported BOM are read
+`raw.githubusercontent.com`. No token is used. Files from `raw.githubusercontent.com` are read with conditional requests: the
+last answer and its `ETag` are kept in the database, and an unchanged file costs a
+`304`, which GitHub does not count against its unauthenticated limit. A `429`, or
+any answer with a `Retry-After`, makes every request to that host wait (at least a
+minute, at most six hours, 15 minutes when no time is given), for all projects;
+the wait is kept in the database, so a restart does not forget it. The interval and
+the pause between requests remain. Versions a project leaves to its parent or an imported BOM are read
 from a Maven repository (`collectors.maven_repository`, Maven Central by default;
 set your own Nexus or Artifactory here), by coordinates, once each: release POMs
 are kept in the database. A first run for a Spring Boot project is about 50

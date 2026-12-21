@@ -10,7 +10,7 @@ val policyModule = import("adventure.policy.policy")
 val app = import("adventure.web.app")
 val access = import("adventure.admin.access")
 val run = import("adventure.collector.run")
-val web = import("adventure.collector.web")
+val polite = import("adventure.collector.polite")
 
 /**
  * Starts Engineering Adventure: opens and migrates the database, then serves
@@ -71,7 +71,7 @@ val main = fn() {
                 recv halt /> fn(_) { false }
                 after 60000 /> fn(_) {
                     defer onerror(e) { println("Collector pass failed: ${(e as {type: str, msg: str}).msg}") }
-                    run.runDue(database, time.nowMs(), intervalMs, {fetch: web.get, post: web.post, pauseMs: pauseMs}, policyModule.load(policyModule.configuredPath()))
+                    run.runDue(database, time.nowMs(), intervalMs, polite.reader(database, pauseMs), policyModule.load(policyModule.configuredPath()))
                     true
                 }
             }

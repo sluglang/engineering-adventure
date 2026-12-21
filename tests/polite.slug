@@ -1,0 +1,93 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val db = import("adventure.persistence.db")
+val polite = import("adventure.collector.polite")
+val web = import("adventure.collector.web")
+
+val url = "https://raw.githubusercontent.com/org/repo/main/pom.xml"
+val central = "https://repo.maven.apache.org/maven2/a/b/1/b-1.pom"
+val minute = 60000
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    d
+}
+
+val ok = fn(body:str, headers:map<str, list<str>>):web.Reply { {status: 200, headers: headers, body: body, error: ""} }
+
+val answering = fn(reply:web.Reply):polite.Net {
+    {request: fn(u:str, h:map<str, str>):web.Reply { reply }, send: fn(u:str, b:str):web.Reply { reply }}
+}
+
+// A server that has the file, tags it, and answers 304 to a request that carries the tag.
+val tagged:polite.Net = {
+    request: fn(u:str, h:map<str, str>):web.Reply {
+        if (h["if-none-match"] == "\"v1\"") { {status: 304, headers: {}, body: "", error: "HTTP 304"} }
+        else { ok("<project/>", {"etag": ["\"v1\""], "last-modified": ["Sun, 20 Dec 2026 10:00:00 GMT"]}) }
+    },
+    send: fn(u:str, b:str):web.Reply { ok("{}", {}) }
+}
+
+// A network that must not be reached.
+val unreachable:polite.Net = {
+    request: fn(u:str, h:map<str, str>):web.Reply { {status: 0, headers: {}, body: "", error: "reached the network"} },
+    send: fn(u:str, b:str):web.Reply { {status: 0, headers: {}, body: "", error: "reached the network"} }
+}
+
+@test
+export val aFileIsKeptWithItsTagAndAskedForAgainConditionally = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val first = polite.get(d, fn():num { 1000 }, tagged, url)
+    test.assertEqual([first.ok, first.body], [true, "<project/>"])
+    test.assertEqual((sqlite.query(d, "SELECT etag FROM http_cache WHERE url = ?", url) as list<{etag: str}>)[0].etag, "\"v1\"")
+    // The server now answers 304; the kept body is returned as a success.
+    val second = polite.get(d, fn():num { 2000 }, tagged, url)
+    test.assertEqual([second.ok, second.body, second.status], [true, "<project/>", 200])
+}
+
+@test
+export val onlyRawGithubFilesAreKept = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    polite.get(d, fn():num { 1000 }, tagged, central)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM http_cache") as list<{n: num}>)[0].n, 0)
+}
+
+@test
+export val aSlowDownAnswerMakesEveryRequestToThatHostWait = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val limited = answering({status: 429, headers: {"retry-after": ["120"]}, body: "", error: "HTTP 429"})
+    val first = polite.get(d, fn():num { 10 * minute }, limited, url)
+    test.assertEqual([first.ok, first.status], [false, 429])
+    // A minute later the host is still being left alone, whichever request or project asks.
+    val during = polite.get(d, fn():num { 11 * minute }, unreachable, "https://raw.githubusercontent.com/other/repo/main/pom.xml")
+    test.assertEqual(during.status, 429)
+    test.assertTrue(during.error != "reached the network")
+    test.assertEqual(polite.post(d, fn():num { 11 * minute }, unreachable, "https://raw.githubusercontent.com/x", "{}").status, 429)
+    // Another host is unaffected.
+    test.assertEqual(polite.get(d, fn():num { 11 * minute }, tagged, central).ok, true)
+    // After the time it named, the host is asked again.
+    test.assertEqual(polite.get(d, fn():num { 13 * minute }, tagged, url).ok, true)
+}
+
+@test
+export val theWaitIsBoundedAndReadsSecondsOrADate = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val untilOf = fn(host:str):num { (sqlite.query(d, "SELECT until_ms FROM http_backoff WHERE host = ?", host) as list<{until_ms: num}>)[0].until_ms }
+    polite.get(d, fn():num { 0 }, answering({status: 503, headers: {"retry-after": ["1"]}, body: "", error: "HTTP 503"}), "https://a.example/x")
+    test.assertEqual(untilOf("a.example"), minute)
+    polite.get(d, fn():num { 0 }, answering({status: 429, headers: {"retry-after": ["999999"]}, body: "", error: "HTTP 429"}), "https://b.example/x")
+    test.assertEqual(untilOf("b.example"), 6 * 3600000)
+    polite.get(d, fn():num { 0 }, answering({status: 429, headers: {}, body: "", error: "HTTP 429"}), "https://c.example/x")
+    test.assertEqual(untilOf("c.example"), 15 * minute)
+    // An HTTP date: ten minutes after "now" (the epoch plus a day).
+    polite.get(d, fn():num { 86400000 }, answering({status: 503, headers: {"retry-after": ["Fri, 02 Jan 1970 00:10:00 GMT"]}, body: "", error: "HTTP 503"}), "https://d.example/x")
+    test.assertEqual(untilOf("d.example"), 86400000 + 10 * minute)
+    // A 403 with no Retry-After is not by itself a reason to wait (a repository that wants credentials).
+    polite.get(d, fn():num { 0 }, answering({status: 403, headers: {}, body: "", error: "HTTP 403"}), "https://e.example/x")
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM http_backoff WHERE host = 'e.example'") as list<{n: num}>)[0].n, 0)
+}

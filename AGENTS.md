@@ -75,7 +75,10 @@ failures before changing the environment.
     tests never touch the network), `repository.slug` (parent chain and imported BOM POMs by coordinates from
     `collectors.maven_repository`, kept in `maven_pom`, migration 18; record
     `2026-12-20-parent-managed-versions.md`; `maven.analyse` takes the
-    `Inherited` result), `web.slug` (the only network code,
+    `Inherited` result), `polite.slug` (the network reader the app uses: conditional requests with
+    ETag/Last-Modified for raw GitHub files, kept in `http_cache`; a per-host
+    back-off on 429 or any `Retry-After`, kept in `http_backoff`; migration 19),
+    `web.slug` (the only network code,
     `slug.net.fetch`: `get`/`post` with the User-Agent `engineering-adventure-collector`),
     `osv.slug` (OSV.dev batch query on the latest real inventory, advisory details
     cached in `advisory_detail`, migration 17; writes `real` `vulnerability`

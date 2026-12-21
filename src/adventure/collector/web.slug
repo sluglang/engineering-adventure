@@ -70,3 +70,41 @@ export val get = fn(url:str):build.Fetched {
         {error}: Result.Error => failure(error)
     }
 }
+
+/**
+ * A full answer, for the layer that caches and backs off: the status (0 when
+ * there was no HTTP answer, with `error` saying why), the response headers
+ * (lowercase names) and the text.
+ */
+export type Reply = {status: num, headers: map<str, list<str>>, body: str, error: str}
+
+val replyOf = fn(result:Result<fetch.Response, fetch.FetchError>):Reply {
+    defer onerror(e) { return {status: 0, headers: {}, body: "", error: "the request failed"} }
+    match result {
+        {value}: Result.Ok => {
+            val decoded = decode(value.body)
+            if (value.status >= 400 || value.status == 304) { {status: value.status, headers: value.headers, body: "", error: "HTTP ${value.status}"} }
+            else if (!decoded.ok) { {status: 0, headers: {}, body: "", error: decoded.error} }
+            else { {status: value.status, headers: value.headers, body: decoded.body, error: ""} }
+        }
+        {error}: Result.Error => {status: 0, headers: {}, body: "", error: failure(error).error}
+    }
+}
+
+/**
+ * A GET with extra request headers (a conditional request's validators).
+ */
+export val request = fn(url:str, extra:map<str, str>):Reply {
+    defer onerror(e) { return {status: 0, headers: {}, body: "", error: "the request failed"} }
+    val o = options()
+    replyOf(fetch.get(url, {maxBytes: o.maxBytes, timeoutMs: o.timeoutMs, headers: o.headers + extra}))
+}
+
+/**
+ * A POST of JSON.
+ */
+export val send = fn(url:str, body:str):Reply {
+    defer onerror(e) { return {status: 0, headers: {}, body: "", error: "the request failed"} }
+    val o = options()
+    replyOf(fetch.post(url, body, {maxBytes: o.maxBytes, timeoutMs: o.timeoutMs, headers: {"user-agent": userAgent, "content-type": "application/json", "accept": "application/json"}}))
+}

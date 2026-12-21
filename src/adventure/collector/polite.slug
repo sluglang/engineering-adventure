@@ -1,0 +1,152 @@
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val {contains} = import("slug.std")
+val time = import("slug.time")
+val calendar = import("slug.time.calendar")
+val web = import("adventure.collector.web")
+val build = import("adventure.collector.build")
+
+/**
+ * Courtesy towards the hosts collectors read (record
+ * 2026-12-19-public-data-collectors):
+ *
+ * - **Conditional requests.** A file read from `raw.githubusercontent.com` is
+ *   kept with its `ETag` and `Last-Modified`; the next request asks "has it
+ *   changed?" and a `304 Not Modified` costs the host almost nothing and does
+ *   not count against GitHub's unauthenticated limit.
+ * - **Backing off.** A `429`, or any answer with a `Retry-After`, makes every
+ *   request to that host wait until the time it names (at least a minute, at
+ *   most six hours), for all projects, not just the one that met it.
+ *
+ * This is the network reader the application uses; tests pass fakes.
+ */
+val cachedHosts:list<str> = ["raw.githubusercontent.com"]
+
+val defaultBackoffMs:num = 15 * 60000
+
+val longestBackoffMs:num = 6 * 3600000
+
+val shortestBackoffMs:num = 60000
+
+type Validators = {etag: str|nil, last_modified: str|nil, body: str}
+
+type Wait = {until_ms: num, reason: str}
+
+export val hostOf = fn(url:str):str {
+    val rest = string.split(url, "://")
+    if (len(rest) < 2) { return "" }
+    string.split(string.split(rest[1], "/")[0], ":")[0]
+}
+
+val firstOf = fn(headers:map<str, list<str>>, name:str):str|nil {
+    match headers[name] {
+        nil => nil
+        [v, ..._] => v
+        _ => nil
+    }
+}
+
+/**
+ * When a host said to come back: seconds, or an HTTP date, from `Retry-After`.
+ */
+val retryAfterMs = fn(headers:map<str, list<str>>, now:num):num|nil {
+    match firstOf(headers, "retry-after") {
+        nil => nil
+        text => match string.toInt(string.trim(text)) {
+            nil => match calendar.parseHttp(string.trim(text)) { nil => nil; at => at - now }
+            seconds => seconds * 1000
+        }
+    }
+}
+
+export val waitingFor = fn(db:sqlite.Database, host:str, now:num):Wait|nil {
+    val rows = sqlite.query(db, "SELECT until_ms, reason FROM http_backoff WHERE host = ? AND until_ms > ?", host, now) as list<Wait>
+    match rows {
+        [w, ..._] => w
+        _ => nil
+    }
+}
+
+val backOff = fn(db:sqlite.Database, host:str, reply:web.Reply, now:num):nil {
+    val asked = retryAfterMs(reply.headers, now)
+    val slowDown = reply.status == 429 || asked != nil
+    if (!slowDown) { return nil }
+    val wanted = asked ?? defaultBackoffMs
+    val span = if (wanted < shortestBackoffMs) { shortestBackoffMs } else if (wanted > longestBackoffMs) { longestBackoffMs } else { wanted }
+    sqlite.exec(db, "INSERT OR REPLACE INTO http_backoff (host, until_ms, reason) VALUES (?, ?, ?)", host, now + span, "HTTP ${reply.status}")
+    nil
+}
+
+val refusedFor = fn(w:Wait):build.Fetched {
+    {ok: false, body: "", error: "the host asked us to slow down (${w.reason}); waiting", status: 429}
+}
+
+val failed = fn(reply:web.Reply):build.Fetched {
+    {ok: false, body: "", error: reply.error, status: reply.status}
+}
+
+/**
+ * What the network layer needs from the web: the real one, or a fake in tests.
+ */
+export type Net = {request: fn(str, map<str, str>):web.Reply, send: fn(str, str):web.Reply}
+
+export val realNet:Net = {request: web.request, send: web.send}
+
+/**
+ * A GET that sends validators for a file seen before and keeps the answer.
+ */
+export val get = fn(db:sqlite.Database, clock:fn():num, net:Net, url:str):build.Fetched {
+    val host = hostOf(url)
+    val now = clock()
+    match waitingFor(db, host, now) {
+        nil => nil
+        w => return refusedFor(w)
+    }
+    val keep = contains(cachedHosts, host)
+    val known:list<Validators> = if (keep) { sqlite.query(db, "SELECT etag, last_modified, body FROM http_cache WHERE url = ?", url) as list<Validators> } else { [] }
+    val validators:map<str, str> = match known {
+        [k, ..._] => (match k.etag { nil => {}; e => {"if-none-match": e} }) + (match k.last_modified { nil => {}; m => {"if-modified-since": m} })
+        _ => {}
+    }
+    val reply = net.request(url, validators)
+    backOff(db, host, reply, now)
+    if (reply.status == 304 && len(known) > 0) {
+        sqlite.exec(db, "UPDATE http_cache SET fetched_at = ? WHERE url = ?", now, url)
+        return {ok: true, body: known[0].body, error: "", status: 200}
+    }
+    if (reply.error != "") { return failed(reply) }
+    if (keep) {
+        val etag = firstOf(reply.headers, "etag")
+        val modified = firstOf(reply.headers, "last-modified")
+        if (etag != nil || modified != nil) {
+            sqlite.exec(db, "INSERT OR REPLACE INTO http_cache (url, etag, last_modified, body, fetched_at) VALUES (?, ?, ?, ?, ?)", url, etag, modified, reply.body, now)
+        }
+    }
+    {ok: true, body: reply.body, error: "", status: 200}
+}
+
+/**
+ * A POST, with the host's back-off respected.
+ */
+export val post = fn(db:sqlite.Database, clock:fn():num, net:Net, url:str, body:str):build.Fetched {
+    val host = hostOf(url)
+    val now = clock()
+    match waitingFor(db, host, now) {
+        nil => nil
+        w => return refusedFor(w)
+    }
+    val reply = net.send(url, body)
+    backOff(db, host, reply, now)
+    if (reply.error != "") { failed(reply) } else { {ok: true, body: reply.body, error: "", status: 200} }
+}
+
+/**
+ * The reader the running application uses for the network.
+ */
+export val reader = fn(db:sqlite.Database, pauseMs:num):build.Reader {
+    {
+        fetch: fn(url:str):build.Fetched { get(db, time.nowMs, realNet, url) },
+        post: fn(url:str, body:str):build.Fetched { post(db, time.nowMs, realNet, url, body) },
+        pauseMs: pauseMs
+    }
+}

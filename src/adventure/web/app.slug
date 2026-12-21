@@ -13,7 +13,7 @@ val state = import("adventure.intelligence.state")
 val policyModule = import("adventure.policy.policy")
 val build = import("adventure.collector.build")
 val source = import("adventure.collector.source")
-val web = import("adventure.collector.web")
+val polite = import("adventure.collector.polite")
 
 /**
  * HTTP routes. `handler` closes over an open database and returns an
@@ -67,7 +67,8 @@ val found = fn(page:str|nil, dataMode:str):http.Response {
  * The routes. In demo mode pages are drawn at the simulated clock and read the
  * simulated observations; otherwise they use real time and real observations.
  */
-export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:access.Settings|nil = nil, reader:build.Reader = {fetch: web.get, post: web.post, pauseMs: 1000}):http.Handler {
+export val handler = fn(db:sqlite.Database, dataMode:str = liveMode, office:access.Settings|nil = nil, readerOverride:build.Reader|nil = nil):http.Handler {
+    val reader:build.Reader = readerOverride ?? polite.reader(db, 1000)
     val demo = dataMode == demoMode
     val policy = policyModule.load(policyModule.configuredPath())
     val freshness = state.policyFromConfig()

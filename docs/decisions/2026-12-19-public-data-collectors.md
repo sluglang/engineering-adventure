@@ -107,3 +107,20 @@ Dockerfile `FROM` line or a CI `java-version` setting). The collector records
 `runtime_at_target` condition of a JVM migration quest stays unmet, so such a
 quest is partly satisfied and cannot complete from a POM change alone. An unknown
 runtime does not count as legacy.
+
+## Follow-up: conditional requests and back-off built (2026-12-20)
+
+With `slug.net.fetch` 0.11.0 returning headers, the politeness items in this
+record that were deferred are implemented in `collector/polite.slug`:
+
+- Conditional requests for raw GitHub files: `ETag` and `Last-Modified` kept
+  with the body (`http_cache`); a `304` returns the kept body as a success.
+  Only that host is kept; Maven Central POMs have their own permanent cache
+  (`maven_pom`) and advisory details theirs (`advisory_detail`).
+- Back-off: a `429`, or any response with `Retry-After` (seconds or an HTTP
+  date), makes every request to that host wait for the time it names, at least
+  one minute and at most six hours (15 minutes when a 429 names none); a 403
+  alone does not (a repository that wants credentials). The wait is stored in
+  `http_backoff`, so it covers every project and survives a restart.
+- The User-Agent is the `engineering-adventure-collector` the record names.
+- Still not built: history backfill (`collectors.backfill_commits`).

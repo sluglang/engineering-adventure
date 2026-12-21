@@ -170,5 +170,13 @@ export val all:list<Migration> = [
         statements: [
             "CREATE TABLE maven_pom (group_id TEXT NOT NULL, artifact_id TEXT NOT NULL, version TEXT NOT NULL, body TEXT NOT NULL, fetched_at INTEGER NOT NULL, PRIMARY KEY (group_id, artifact_id, version))"
         ]
+    },
+    {
+        version: 19,
+        name: "polite-fetching",
+        statements: [
+            "CREATE TABLE http_cache (url TEXT PRIMARY KEY, etag TEXT, last_modified TEXT, body TEXT NOT NULL, fetched_at INTEGER NOT NULL)",
+            "CREATE TABLE http_backoff (host TEXT PRIMARY KEY, until_ms INTEGER NOT NULL, reason TEXT NOT NULL)"
+        ]
     }
 ]
