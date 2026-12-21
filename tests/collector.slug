@@ -497,6 +497,7 @@ export val aRepositoryThatWantsCredentialsIsTreatedLikeAMissingParent = fn() {
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
     val fetch = fn(url:str):build.Fetched {
         if (url == base + "pom.xml") { {ok: true, body: childPom, error: "", status: 200} }
+        else if (url == base + "package-lock.json") { {ok: false, body: "", error: "HTTP 404", status: 404} }
         else { {ok: false, body: "", error: "HTTP 403", status: 403} }
     }
     build.collect(d, s, 1000, fetch, 0)

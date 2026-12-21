@@ -124,3 +124,27 @@ B. Private-repository dependency data will appear on the engineering pages
 
 A. A fine-grained token is acceptable. B. Yes: private dependency data appears
 on the engineering pages, never on the TV view.
+
+## Follow-up: implementation notes (2026-12-20)
+
+- **`package.json` is not read.** The lockfile's root entry names what the
+  project declares, so one file per source is enough. A repository without a
+  lockfile reports "no pom.xml or package-lock.json found" (or "not found, or a
+  private repository" when no token is set).
+- **Where the fields are.** Declared packages are in `dependencies` (with
+  Maven's), the rest in a separate `transitive` list, so version-target quests
+  and the project page see declared packages only. npm entries carry
+  `ecosystem: "npm"` and `dev`; Maven entries have no `ecosystem` and are read
+  as Maven. Advisories are asked for `dependencies` and `transitive` together.
+- **A package at several versions** is listed once per version. A vulnerability
+  quest records the version that had the advisory and completes only once that
+  version is gone (and no advisory remains for the package); an advisory that
+  disappears while that version stays withdraws the quest. This also tightened
+  the Maven rule, which looked at the first version listed.
+- **Size limit.** `collectors.max_file_bytes` (default 8 MiB) replaces the fixed
+  2 MiB for every file read, not just lockfiles.
+- **Collector names.** `github-npm` for an npm-only project, `github-maven` when a
+  POM was read; a project with neither failing is recorded under `github-maven`.
+  The "due" check looks at both.
+- A source is probed for `pom.xml` and then `package-lock.json`; a plain 404 on
+  either is "absent", not a failure. A 403 or 429 on either stops the read.

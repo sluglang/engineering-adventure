@@ -1,0 +1,107 @@
+val json = import("slug.fmt.json")
+val string = import("slug.string")
+val {map, filter, reduce, contains} = import("slug.std")
+
+/**
+ * What an npm project's `package-lock.json` says (record
+ * 2026-12-20-npm-collector). Only the lockfile is read: it holds the exact
+ * version of every package, which a `package.json` range does not, and its
+ * root entry names what the project declares itself.
+ *
+ * Packages the project declares (in its root or a workspace member) are
+ * `dependencies`, which version-target quests may use; every other package is
+ * `transitive`, which only advisories look at. A package that is present at
+ * several versions is listed once for each version.
+ */
+export type Package = {name: str, version: str, direct: bool, dev: bool, ecosystem: str}
+
+export type Analysis = {dependencies: list<Package>, transitive: list<Package>, packages: num}
+
+type Gathered = {order: list<str>, byKey: map<str, Package>}
+
+val invalid = fn(msg:str):never { throw {type: "collector", msg: msg} }
+
+val declaredFields:list<str> = ["dependencies", "devDependencies", "optionalDependencies"]
+
+val namesIn = fn(entry:map<str, json.Json>, field:str):list<str> {
+    match entry[field] {
+        m:map => keys(m as map<str, json.Json>)
+        _ => []
+    }
+}
+
+val declaredBy = fn(entry:map<str, json.Json>):list<str> {
+    declaredFields /> reduce([], fn(acc:list<str>, f:str):list<str> { acc + namesIn(entry, f) })
+}
+
+/**
+ * The package a lockfile path names: the part after the last `node_modules/`
+ * (`node_modules/a/node_modules/@s/b` is `@s/b`).
+ */
+export val nameAt = fn(path:str):str {
+    val parts = string.split(path, "node_modules/")
+    parts[len(parts) - 1]
+}
+
+val nested = fn(path:str):bool { len(string.split(path, "node_modules/")) > 2 }
+
+val stringOf = fn(v:json.Json|nil):str|nil {
+    match v {
+        s:str => s
+        _ => nil
+    }
+}
+
+val readJson = fn(text:str):json.Json {
+    defer onerror(e) { invalid("package-lock.json is not valid JSON") }
+    json.parse(text)
+}
+
+/**
+ * Reads lockfile text. Throws a short sentence when the file is not a version 2
+ * or 3 lockfile, which is what npm 7 and later write.
+ */
+export val analyse = fn(text:str):Analysis {
+    val parsed:json.Json = readJson(text)
+    val doc:map<str, json.Json> = match parsed {
+        m:map => m as map<str, json.Json>
+        _ => invalid("package-lock.json is not a JSON object")
+    }
+    val packages:map<str, json.Json> = match doc.packages {
+        m:map => m as map<str, json.Json>
+        _ => invalid("package-lock.json has no packages list (lockfile version 1); npm 7 or later writes version 2 or 3")
+    }
+    val paths = keys(packages)
+    val entryOf = fn(path:str):map<str, json.Json> {
+        match packages[path] {
+            m:map => m as map<str, json.Json>
+            _ => {}
+        }
+    }
+    // What the project declares: its root, and any workspace member (a path outside node_modules).
+    val declared = paths /> filter(fn(p:str):bool { !string.contains(p, "node_modules/") }) /> reduce([], fn(acc:list<str>, p:str):list<str> {
+        acc + declaredBy(entryOf(p))
+    })
+    val installed = paths /> filter(fn(p:str):bool {
+        string.contains(p, "node_modules/") && entryOf(p).link != true && stringOf(entryOf(p).version) != nil
+    })
+    val start:Gathered = {order: [], byKey: {}}
+    val all = installed /> reduce(start, fn(acc:Gathered, path:str):Gathered {
+        val entry = entryOf(path)
+        val name = stringOf(entry.name) ?? nameAt(path)
+        val version = stringOf(entry.version) ?? ""
+        val key = "$name@$version"
+        val direct = !nested(path) && contains(declared, name)
+        val dev = entry.dev == true
+        match acc.byKey[key] {
+            nil => {order: acc.order :+ key, byKey: acc.byKey + {[key]: {name: name, version: version, direct: direct, dev: dev, ecosystem: "npm"}}}
+            seen => if (direct && !seen.direct) { {order: acc.order, byKey: acc.byKey + {[key]: seen + {direct: true}}} } else { acc }
+        }
+    })
+    val listed = all.order /> map(fn(k:str):Package { all.byKey[k] as Package })
+    {
+        dependencies: listed /> filter(fn(p:Package):bool { p.direct }),
+        transitive: listed /> filter(fn(p:Package):bool { !p.direct }),
+        packages: len(listed)
+    }
+}

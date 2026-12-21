@@ -19,6 +19,7 @@ val evidence = import("adventure.opportunity.evidence")
 val build = import("adventure.collector.build")
 val source = import("adventure.collector.source")
 val run = import("adventure.collector.run")
+val collectorWeb = import("adventure.collector.web")
 val season = import("adventure.game.season")
 val promotion = import("adventure.game.promotion")
 val expedition = import("adventure.game.expedition")
@@ -90,7 +91,7 @@ val sections:list<{key: str, href: str, label: str, note: str}> = [
     {key: "expeditions", href: "/admin/expeditions", label: "Expeditions", note: "Launch and cancel campaigns, with a preview"},
     {key: "portfolio", href: "/admin/portfolio", label: "Guilds and projects", note: "Add, edit, transfer and retire guilds and projects"},
     {key: "vulnerabilities", href: "/admin/vulnerabilities", label: "Vulnerabilities", note: "Advisory details behind the open vulnerability quests"},
-    {key: "sources", href: "/admin/sources", label: "Data sources", note: "Public repositories each project is read from, and when they were last read"},
+    {key: "sources", href: "/admin/sources", label: "Data sources", note: "GitHub repositories each project is read from, and when they were last read"},
     {key: "seasons", href: "/admin/seasons", label: "Seasons", note: "Open and close competition periods"},
     {key: "applicability", href: "/admin/applicability", label: "Not applicable", note: "Declare aspects a project does not have"},
     {key: "people", href: "/admin/people", label: "People", note: "Add people, move them between guilds, record their honour choices"},
@@ -336,7 +337,8 @@ val sourcesPage = fn(office:Office, visit:Visit, notice:str, error:str):http.Ans
     render(office, visit, "sources", "Data sources", "admin-sources", {
         projectOptions: projects /> map(fn(p:ProjectRow):any { {value: p.id, label: p.name} }),
         hasSources: len(rows) > 0, sources: rows,
-        enabled: cfg("collectors.enabled", false) == true
+        enabled: cfg("collectors.enabled", false) == true,
+        hasToken: collectorWeb.token() != ""
     }, notice, error)
 }
 

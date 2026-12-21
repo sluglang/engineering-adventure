@@ -65,6 +65,10 @@ failures before changing the environment.
     a migration whose first statement is `PRAGMA foreign_keys = OFF` runs as the
     documented table rebuild (`db.migrate`).
   - Collectors (record `2026-12-19-public-data-collectors.md`), `src/adventure/collector/`:
+    `npm.slug` (`package-lock.json` v2/v3 reader: packages the project declares go in
+    `dependencies`, the rest in `transitive`, entries carry `ecosystem: "npm"`; record
+    `2026-12-20-npm-collector.md`; `evidence.packagesIn` lists both for OSV, which
+    queries each package's own ecosystem; policy targets are `[npm."name"]`),
     `pom.slug` (Maven POM tag scanner: coordinates, parent, properties, direct and
     managed dependencies, modules, compiler settings; `expand` resolves `\${x}` or
     refuses), `maven.slug` (effective versions, Java level, framework; parent- or
@@ -79,7 +83,9 @@ failures before changing the environment.
     ETag/Last-Modified for raw GitHub files, kept in `http_cache`; a per-host
     back-off on 429 or any `Retry-After`, kept in `http_backoff`; migration 19),
     `web.slug` (the only network code,
-    `slug.net.fetch`: `get`/`post` with the User-Agent `engineering-adventure-collector`),
+    `slug.net.fetch`: `get`/`post` with the User-Agent `engineering-adventure-collector`;
+    the optional read token `collectors.github_token`, environment only, goes only
+    to `raw.githubusercontent.com` and is never logged),
     `osv.slug` (OSV.dev batch query on the latest real inventory, advisory details
     cached in `advisory_detail`, migration 17; writes `real` `vulnerability`
     observations, never from a partial answer), `run.slug` (due sources, `collectAndSettle` = collect then

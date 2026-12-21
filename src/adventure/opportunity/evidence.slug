@@ -1,6 +1,7 @@
 val sqlite = import("slug.db.sqlite")
 val string = import("slug.string")
 val {map, filter, reduce, contains} = import("slug.std")
+val json = import("slug.fmt.json")
 val state = import("adventure.intelligence.state")
 val observation = import("adventure.intelligence.observation")
 val policyModule = import("adventure.policy.policy")
@@ -34,6 +35,21 @@ export val unresolvedIn = fn(o:observation.Observation):list<str> { (o.payload.u
 export val unknownIn = fn(o:observation.Observation):list<str> { (o.payload.unknown ?? []) as list<str> }
 
 export val dependenciesIn = fn(o:observation.Observation):list<Dep> { o.payload.dependencies as list<Dep> }
+
+/**
+ * Every package an inventory lists, direct or transitive, with the ecosystem
+ * its advisories are filed under (`Maven` unless the entry says otherwise).
+ * Transitive packages are only ever listed by the npm collector.
+ */
+export type Pkg = {name: str, version: str, ecosystem: str}
+
+export val packagesIn = fn(o:observation.Observation):list<Pkg> {
+    val listed = ((o.payload.dependencies ?? []) as list<map<str, json.Json>>) + ((o.payload.transitive ?? []) as list<map<str, json.Json>>)
+    listed /> map(fn(m:map<str, json.Json>):Pkg {
+        val ecosystem:str = match m.ecosystem { s:str => s; _ => "Maven" }
+        {name: m.name as str, version: m.version as str, ecosystem: ecosystem}
+    })
+}
 
 export val findingsIn = fn(o:observation.Observation):list<Finding> { o.payload.findings as list<Finding> }
 

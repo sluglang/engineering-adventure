@@ -94,8 +94,10 @@ Off by default. Switch on with `collectors.enabled = true` (or
 `collectors.interval_minutes` (60), one file at a time, `collectors.pause_ms`
 (1000) apart, at most `collectors.max_files` (60) POMs per source, and every
 attempt is a collection run visible in the Office (`/admin/sources`). Sources are
-public GitHub repositories added there; the host is fixed to
-`raw.githubusercontent.com`. No token is used. Files from `raw.githubusercontent.com` are read with conditional requests: the
+GitHub repositories added there; the host is fixed to
+`raw.githubusercontent.com`. A source is read as Maven (`pom.xml`) and as npm
+(`package-lock.json`, lockfile version 2 or 3, files up to
+`collectors.max_file_bytes`, 8 MiB); a repository may hold both. Files from `raw.githubusercontent.com` are read with conditional requests: the
 last answer and its `ETag` are kept in the database, and an unchanged file costs a
 `304`, which GitHub does not count against its unauthenticated limit. A `429`, or
 any answer with a `Retry-After`, makes every request to that host wait (at least a
@@ -109,7 +111,19 @@ fetches (about a minute); later runs fetch none. `collectors.max_poms` (80) caps
 fetches per project per run. Anything the repository does not have (404), or will not give without
 credentials (401/403), stays unresolved and the inventory stays complete; only
 transient failures (timeouts, 5xx, the fetch budget) make it partial until a later
-run succeeds. Authenticated repositories are not supported yet.
+run succeeds.
+
+**Private repositories.** Set `SLUG__collectors__github_token` in the environment
+(never in `slug.toml`, a committed file, or the database): a fine-grained GitHub
+token limited to the repositories to read, with "Contents: read". It is sent only
+to `raw.githubusercontent.com`, over https, and never follows a redirect; it is
+not written to logs, audit entries or error messages. Without it only public
+repositories are readable, and a private one fails as "not found, or a private
+repository". The sources page says whether a token is configured, never its value.
+Because the files are kept for conditional requests and the observations are
+stored, **the database holds your private repositories' dependency lists**: protect
+and back it up like the repositories themselves. Advisory queries carry package
+names and versions only, no repository name or file content.
 A project with several sources is read as one inventory (the union; the first
 source wins for an artifact both name). An HTTP 403 or 429 stops the read and the
 next attempt waits for the interval. A collection already running when the server
@@ -119,7 +133,8 @@ process exits; nothing is left half written. Requests carry the User-Agent
 dependency versions (public package names and versions only) are sent to
 `api.osv.dev` to find advisories; advisory details are cached in the database and
 read again only when OSV says they changed. If OSV is unreachable the run is
-recorded as failed and earlier data stands. Advisory ids show only in the Office.
+recorded as failed and earlier data stands. Advisory details show on the
+engineering pages (the teams need them) and never on a spectator view.
 Quests need approved targets in the policy file for the dependencies you care
 about (`adventure.policy`).
 
@@ -135,12 +150,13 @@ own key regardless.
 ## Known gaps
 
 - **Live data comes only from collectors**, which read Maven build files
-  (dependencies, parent- and BOM-managed versions, Java level) and OSV
+  (dependencies, parent- and BOM-managed versions, Java level), npm lockfiles
+  (declared and transitive packages) and OSV
   advisories, from the present only: a project's history starts at its first
   collection. History backfill was considered and set aside (record
-  `2026-12-20-history-backfill-withdrawn.md`). Only Maven projects on public
-  GitHub are read so far; other build systems (Gradle, npm, Python) and other
-  hosts are not built.
+  `2026-12-20-history-backfill-withdrawn.md`). Only Maven and npm
+  (`package-lock.json`) on GitHub.com are read; Gradle, yarn, pnpm, Python and other
+  hosts (GitHub Enterprise Server, GitLab) are not built. No Node runtime quest yet.
 - No Dockerfile yet. Building an image means installing the Slug runtime and
   its clutches in it, which the project rules require the project owner to
   approve (see `AGENTS.md`); the Compose and Caddy design is open.

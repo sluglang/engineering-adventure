@@ -142,9 +142,9 @@ val assess = fn(q:Opportunity, c:evidence.Context):Verdict {
         // The advisory is no longer listed. If the package is unchanged, the
         // advisory itself went away (withdrawn or corrected), which is not a
         // fix; if the package moved or left, the completion engine settles it.
-        match std.find(evidence.assessedIn(c.vulns.observation as observation.Observation), fn(x) { x.name == q.subject }) {
+        match std.find(evidence.assessedIn(c.vulns.observation as observation.Observation), fn(x) { x.name == q.subject && x.version == q.current }) {
             nil => keep
-            x => if (x.version == q.current) { withdraw("the advisory no longer applies to this version") } else { keep }
+            x => withdraw("the advisory no longer applies to this version")
         }
     } else {
         match std.find(findingsOf(c), fn(f) { f.id == q.subject }) {

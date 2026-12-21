@@ -1,7 +1,7 @@
       {{{header}}}
       <section class="card" aria-labelledby="new-title">
         <h2 id="new-title" class="headline-sm">Add a source</h2>
-        <p class="body-sm muted">Public GitHub repositories only. Collectors read the build files (Maven <code>pom.xml</code>) and nothing else, one file at a time, and never write anywhere. {{^enabled}}Collectors are switched off (<code>collectors.enabled</code>), so sources are read only when you press Collect now.{{/enabled}}{{#enabled}}Collectors are on and read each source on a schedule.{{/enabled}}</p>
+        <p class="body-sm muted">GitHub repositories only. Collectors read the build files (Maven <code>pom.xml</code>, npm <code>package-lock.json</code>) and nothing else, one file at a time, and never write anywhere. {{#hasToken}}An access token is configured, so private repositories it can read are readable.{{/hasToken}}{{^hasToken}}No access token is configured (<code>collectors.github_token</code>, set in the environment), so only public repositories can be read.{{/hasToken}} {{^enabled}}Collectors are switched off (<code>collectors.enabled</code>), so sources are read only when you press Collect now.{{/enabled}}{{#enabled}}Collectors are on and read each source on a schedule.{{/enabled}}</p>
         <form class="stack" method="post" action="/admin/sources">
           <input type="hidden" name="csrf" value="{{csrf}}">
           <label>Project <select name="project" required>{{#projectOptions}}<option value="{{value}}">{{label}}</option>{{/projectOptions}}</select></label>

@@ -5,12 +5,15 @@ val build = import("adventure.collector.build")
 
 /**
  * The one place collectors touch the network. Reads a public address over
- * HTTPS with `curl` (via slug.net.fetch): no credentials, no cookies, a size
- * limit and a time limit, and an honest User-Agent. Every failure, including
+ * HTTPS with `curl` (via slug.net.fetch): no cookies, a size limit and a time
+ * limit, and an honest User-Agent. The one credential is the optional GitHub
+ * read token (`collectors.github_token`, from the environment), which is sent
+ * only to `raw.githubusercontent.com`: a header makes `curl` follow no
+ * redirect, so it can never travel on to another host. Every failure, including
  * text that is not UTF-8, becomes a short, credential-free sentence and a
  * status code (0 when there was no HTTP answer); nothing here throws.
  */
-export val maxBytes:num = 2 * 1024 * 1024
+export val maxBytes = fn():num { cfg("collectors.max_file_bytes", 8 * 1024 * 1024) as num }
 
 export val timeoutMs:num = 30000
 
@@ -20,7 +23,30 @@ export val timeoutMs:num = 30000
 export val userAgent:str = "engineering-adventure-collector"
 
 val options = fn() {
-    {maxBytes: maxBytes, timeoutMs: timeoutMs, headers: {"user-agent": userAgent, "accept": "text/plain, application/xml, application/json, */*"}}
+    {maxBytes: maxBytes(), timeoutMs: timeoutMs, headers: {"user-agent": userAgent, "accept": "text/plain, application/xml, application/json, */*"}}
+}
+
+val rawHost = "https://raw.githubusercontent.com/"
+
+/**
+ * The token for reading private repositories, or empty when none is set.
+ */
+export val token = fn():str { string.trim("${cfg("collectors.github_token", "")}") }
+
+/**
+ * Request headers that carry the token: only for the raw GitHub host, only over https.
+ */
+export val credentialsFor = fn(url:str, secret:str):map<str, str> {
+    if (secret != "" && string.startsWith(url, rawHost)) { {"authorization": "Bearer $secret"} } else { {} }
+}
+
+/**
+ * What a 404 from raw GitHub may mean: private repositories answer 404 to a
+ * reader without access.
+ */
+export val missingHint = fn(secret:str):str {
+    if (secret == "") { "HTTP 404 (not found, or a private repository: no access token is configured)" }
+    else { "HTTP 404 (not found, or the access token cannot read it)" }
 }
 
 val decode = fn(bytes:bytes):build.Fetched {
@@ -97,7 +123,9 @@ val replyOf = fn(result:Result<fetch.Response, fetch.FetchError>):Reply {
 export val request = fn(url:str, extra:map<str, str>):Reply {
     defer onerror(e) { return {status: 0, headers: {}, body: "", error: "the request failed"} }
     val o = options()
-    replyOf(fetch.get(url, {maxBytes: o.maxBytes, timeoutMs: o.timeoutMs, headers: o.headers + extra}))
+    val secret = token()
+    val reply = replyOf(fetch.get(url, {maxBytes: o.maxBytes, timeoutMs: o.timeoutMs, headers: o.headers + extra + credentialsFor(url, secret)}))
+    if (reply.status == 404 && string.startsWith(url, rawHost)) { reply + {error: missingHint(secret)} } else { reply }
 }
 
 /**

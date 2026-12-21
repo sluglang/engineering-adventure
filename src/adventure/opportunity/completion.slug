@@ -153,10 +153,8 @@ val vulnerabilityCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evid
     val moved = fn(o:observation.Observation):bool {
         // A package whose version could not be determined was not checked: it has not moved.
         if (contains(evidence.unknownIn(o), q.subject)) { return false }
-        match find(evidence.assessedIn(o), fn(x) { x.name == q.subject }) {
-            nil => true
-            x => x.version != q.current
-        }
+        // A package present at several versions has moved only when the version that had the advisory is gone.
+        find(evidence.assessedIn(o), fn(x) { x.name == q.subject && x.version == q.current }) == nil
     }
     val holds = fn(o:observation.Observation):bool { absent(o) && moved(o) }
     val history = observation.history(db, q.projectId, "vulnerability", c.origin)

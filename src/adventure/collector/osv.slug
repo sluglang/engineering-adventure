@@ -114,9 +114,9 @@ export val collect = fn(db:sqlite.Database, projectId:str, now:num, reader:build
     if (!(inventory as observation.Observation).complete) {
         return failed(db, projectId, now, "the dependency inventory is incomplete, so advisories were not checked")
     }
-    val deps = evidence.dependenciesIn(inventory as observation.Observation)
+    val deps = evidence.packagesIn(inventory as observation.Observation)
     if (len(deps) == 0) { return none }
-    val queries:list<Query> = deps /> map(fn(d:evidence.Dep):Query { {package: {name: d.name, ecosystem: "Maven"}, version: d.version} })
+    val queries:list<Query> = deps /> map(fn(d:evidence.Pkg):Query { {package: {name: d.name, ecosystem: d.ecosystem}, version: d.version} })
     // One batch request at a time, in order; OSV answers each query in turn.
     val start:Asking = {pairs: [], problem: nil}
     val asked = chunks(queries) /> reduce(start, fn(acc:Asking, batch:list<Query>):Asking {
@@ -152,7 +152,7 @@ export val collect = fn(db:sqlite.Database, projectId:str, now:num, reader:build
         val d = cached(db, p.id) as Detail
         {id: p.id, package: p.name, version: p.version, severity: d.severity, fixedIn: (d.fixes[p.name] ?? []) as json.Json, summary: d.summary}
     })
-    val assessed:list<json.Json> = deps /> map(fn(d:evidence.Dep):json.Json { {name: d.name, version: d.version} })
+    val assessed:list<json.Json> = deps /> map(fn(d:evidence.Pkg):json.Json { {name: d.name, version: d.version} })
     observation.ingest(db, {
         projectId: projectId, collector: collectorName, kind: "vulnerability", origin: "real",
         observedAt: now, collectedAt: now + 1, revision: nil, complete: true,

@@ -50,6 +50,12 @@ approved_lts = 21
 # Approved dependency versions. This is the organisation's desired version,
 # not necessarily the latest release; a dependency without an entry here
 # produces no quests.
+# npm packages are listed the same way under [npm], by their plain name:
+#   [npm."@angular/core"]
+#   target = "18.2.0"
+# Only packages the project declares itself (not those they pull in) get
+# version quests; advisories are checked for every package in the lockfile.
+
 [dependencies."org.springframework.boot:spring-boot-starter-web"]
 target = "3.2.12"
 [dependencies."com.fasterxml.jackson.core:jackson-databind"]

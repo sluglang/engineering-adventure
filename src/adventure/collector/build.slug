@@ -9,6 +9,7 @@ val pom = import("adventure.collector.pom")
 val maven = import("adventure.collector.maven")
 val source = import("adventure.collector.source")
 val repository = import("adventure.collector.repository")
+val npm = import("adventure.collector.npm")
 
 /**
  * The build-file collector: reads a project's Maven POMs (and the POMs of
@@ -44,18 +45,24 @@ export type Report = {projectId: str, files: num, dependencies: num, unresolved:
 
 type Inheriting = {parts: list<maven.Analysis>, failed: list<str>, unavailable: list<str>, spent: num, blocked: bool}
 
-val collectorName = "github-maven"
+val mavenCollector = "github-maven"
+
+val npmCollector = "github-npm"
 
 /**
  * The most POM files read for one source, the root included (`collectors.max_files`).
  */
 export val maxFiles = fn():num { cfg("collectors.max_files", 60) as num }
 
-type Reading = {poms: list<pom.Pom>, failed: list<str>, queue: list<str>, reads: num, blocked: bool}
+type Reading = {poms: list<pom.Pom>, failed: list<str>, queue: list<str>, reads: num, blocked: bool, missing: str}
+
+type NpmReading = {analysis: npm.Analysis|nil, failed: list<str>, missing: str, blocked: bool}
+
+type Piece = {maven: Reading, npm: NpmReading}
 
 val fail = fn(db:sqlite.Database, projectId:str, kinds:list<str>, startedAt:num, message:str):nil {
     kinds /> map(fn(kind:str):nil {
-        collection.recordFailure(db, projectId, collectorName, kind, "real", startedAt, startedAt, message)
+        collection.recordFailure(db, projectId, mavenCollector, kind, "real", startedAt, startedAt, message)
         nil
     })
     nil
@@ -71,6 +78,8 @@ val readAll = fn(s:source.Source, fetch:Fetch, pauseMs:num):Reading {
         val got = fetch(source.rawUrl(s, file))
         if (!got.ok) {
             val slowDown = got.status == 403 || got.status == 429
+            // No root POM is not a failure by itself: the source may be an npm project.
+            if (file == "pom.xml" && got.status == 404) { return r + {missing: "$file: ${got.error}", reads: r.reads + 1} }
             return r + {failed: r.failed :+ "$file: ${got.error}", reads: r.reads + 1, blocked: slowDown}
         }
         val parsed = pom.parse(got.body)
@@ -87,7 +96,26 @@ val readAll = fn(s:source.Source, fetch:Fetch, pauseMs:num):Reading {
             recur(one(r + {queue: r.queue[1:len(r.queue)]}, next))
         }
     }
-    loop(one({poms: [], failed: [], queue: [], reads: 0, blocked: false}, "pom.xml"))
+    loop(one({poms: [], failed: [], queue: [], reads: 0, blocked: false, missing: ""}, "pom.xml"))
+}
+
+val noNpm:NpmReading = {analysis: nil, failed: [], missing: "", blocked: false}
+
+/**
+ * Reads the `package-lock.json` of a source, if it has one. Not finding it is
+ * not a failure (the source may be a Maven project); a file that cannot be
+ * understood is.
+ */
+val readNpm = fn(s:source.Source, fetch:Fetch, pauseMs:num):NpmReading {
+    val file = "package-lock.json"
+    time.sleepMs(pauseMs)
+    val got = fetch(source.rawUrl(s, file))
+    if (!got.ok) {
+        if (got.status == 404) { return noNpm + {missing: "$file: ${got.error}"} }
+        return noNpm + {failed: ["$file: ${got.error}"], blocked: got.status == 403 || got.status == 429}
+    }
+    defer onerror(e) { return noNpm + {failed: ["$file: ${(e as {type: str, msg: str}).msg}"]} }
+    noNpm + {analysis: npm.analyse(got.body)}
 }
 
 /**
@@ -97,17 +125,23 @@ export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<s
     val none:Report = {projectId: projectId, files: 0, dependencies: 0, unresolved: 0, jvm: nil, failure: nil}
     if (len(sources) == 0) { return none + {failure: "the project has no source"} }
     // Sources are read in turn; once any asks to slow down, the rest wait for the next pass.
-    val readings:list<Reading> = []
-    val gathered = sources /> reduce(readings, fn(done:list<Reading>, s:source.Source):list<Reading> {
-        if (len(done) > 0 && done[len(done) - 1].blocked) { done } else { done :+ readAll(s, fetch, pauseMs) }
+    val none2:list<Piece> = []
+    val gathered = sources /> reduce(none2, fn(done:list<Piece>, s:source.Source):list<Piece> {
+        if (len(done) > 0 && (done[len(done) - 1].maven.blocked || done[len(done) - 1].npm.blocked)) { return done }
+        val m = readAll(s, fetch, pauseMs)
+        val n = if (m.blocked) { noNpm } else { readNpm(s, fetch, pauseMs) }
+        done :+ {maven: m, npm: n}
     })
     val skipped = len(sources) - len(gathered)
-    val blocked = len(filter(gathered, fn(r:Reading):bool { r.blocked })) > 0
-    val usable = gathered /> filter(fn(r:Reading):bool { len(r.poms) > 0 })
-    val failures = gathered /> reduce([], fn(acc:list<str>, r:Reading):list<str> { acc + r.failed })
-    if (blocked || len(usable) == 0) {
+    val blocked = len(filter(gathered, fn(g:Piece):bool { g.maven.blocked || g.npm.blocked })) > 0
+    val usable = gathered /> map(fn(g:Piece):Reading { g.maven }) /> filter(fn(r:Reading):bool { len(r.poms) > 0 })
+    val locked = gathered /> map(fn(g:Piece):npm.Analysis|nil { g.npm.analysis }) /> filter(fn(a:npm.Analysis|nil):bool { a != nil }) /> map(fn(a:npm.Analysis|nil):npm.Analysis { a as npm.Analysis })
+    val sourcesRead = len(filter(gathered, fn(g:Piece):bool { len(g.maven.poms) > 0 || g.npm.analysis != nil }))
+    val failures = gathered /> reduce([], fn(acc:list<str>, g:Piece):list<str> { acc + g.maven.failed + g.npm.failed })
+    if (blocked || (len(usable) == 0 && len(locked) == 0)) {
+        val missing = gathered /> reduce([], fn(acc:list<str>, g:Piece):list<str> { acc + (if (g.maven.missing != "") { [g.maven.missing] } else { [] }) })
         val why = if (blocked) { "the host asked us to slow down (${failures[len(failures) - 1]}); will retry later" }
-                  else if (len(failures) > 0) { failures[0] } else { "no pom.xml found" }
+                  else if (len(failures) > 0) { failures[0] } else if (len(missing) > 0) { missing[0] } else { "no pom.xml or package-lock.json found" }
         fail(db, projectId, ["dependency_inventory", "jvm_version"], now, why)
         return none + {failure: why}
     }
@@ -129,48 +163,60 @@ export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<s
         return none + {failure: why}
     }
     val analysis = maven.merge(inheriting.parts)
-    val leftover = gathered /> reduce(0, fn(n:num, r:Reading):num { n + len(r.queue) })
+    val leftover = gathered /> reduce(0, fn(n:num, g:Piece):num { n + len(g.maven.queue) })
     // A file that could not be read, or modules left unread, leaves the inventory partial.
-    val complete = len(failures) == 0 && len(inheriting.failed) == 0 && leftover == 0 && skipped == 0 && len(usable) == len(gathered)
+    val complete = len(failures) == 0 && len(inheriting.failed) == 0 && leftover == 0 && skipped == 0 && sourcesRead == len(gathered)
     val failures2 = failures + inheriting.failed
     val partial = failures2 + (if (leftover > 0) { ["module limit reached"] } else { [] })
     val finishedAt = now + 1
-    val inventory:map<str, json.Json> = {
-        dependencies: analysis.dependencies as json.Json, unresolved: analysis.unresolved as json.Json,
-        files: analysis.files, partial: partial as json.Json, unavailable: inheriting.unavailable as json.Json
-    }
-    observation.ingest(db, {
-        projectId: projectId, collector: collectorName, kind: "dependency_inventory", origin: "real",
-        observedAt: now, collectedAt: finishedAt, revision: nil, complete: complete, payload: inventory
+    val collector = if (len(usable) > 0) { mavenCollector } else { npmCollector }
+    // What the lockfiles list: the packages a project declares go with the Maven ones, the rest are kept apart.
+    val declared:list<npm.Package> = locked /> reduce([], fn(acc:list<npm.Package>, a:npm.Analysis):list<npm.Package> {
+        acc + (a.dependencies /> filter(fn(p:npm.Package):bool { len(filter(acc, fn(q:npm.Package):bool { q.name == p.name && q.version == p.version })) == 0 }))
     })
-    collection.recordSuccess(db, projectId, collectorName, "dependency_inventory", "real", now, finishedAt)
-    val jvmText:str|nil = match analysis.jvm {
-        nil => {
-            fail(db, projectId, ["jvm_version"], now, "the POM declares no Java version")
-            nil
-        }
-        j => {
-            observation.ingest(db, {
-                projectId: projectId, collector: collectorName, kind: "jvm_version", origin: "real",
-                observedAt: now, collectedAt: finishedAt, revision: nil, complete: true,
-                payload: {build: j.build, target: j.target}
-            })
-            collection.recordSuccess(db, projectId, collectorName, "jvm_version", "real", now, finishedAt)
-            "Java ${j.build}"
+    val transitive:list<npm.Package> = locked /> reduce([], fn(acc:list<npm.Package>, a:npm.Analysis):list<npm.Package> { acc + a.transitive })
+    val mavenListed:list<json.Json> = analysis.dependencies /> map(fn(d:maven.Found):json.Json { d as json.Json })
+    val npmListed:list<json.Json> = declared /> map(fn(d:npm.Package):json.Json { d as json.Json })
+    val inventory:map<str, json.Json> = {
+        dependencies: mavenListed + npmListed, unresolved: analysis.unresolved as json.Json,
+        files: analysis.files + len(locked), partial: partial as json.Json, unavailable: inheriting.unavailable as json.Json
+    }
+    val withTransitive:map<str, json.Json> = if (len(transitive) > 0) { inventory + {transitive: transitive as json.Json} } else { inventory }
+    observation.ingest(db, {
+        projectId: projectId, collector: collector, kind: "dependency_inventory", origin: "real",
+        observedAt: now, collectedAt: finishedAt, revision: nil, complete: complete, payload: withTransitive
+    })
+    collection.recordSuccess(db, projectId, collector, "dependency_inventory", "real", now, finishedAt)
+    // Java and the framework are Maven facts; an npm-only project has none and is not failed for it.
+    val jvmText:str|nil = if (len(usable) == 0) { nil } else {
+        match analysis.jvm {
+            nil => {
+                fail(db, projectId, ["jvm_version"], now, "the POM declares no Java version")
+                nil
+            }
+            j => {
+                observation.ingest(db, {
+                    projectId: projectId, collector: collector, kind: "jvm_version", origin: "real",
+                    observedAt: now, collectedAt: finishedAt, revision: nil, complete: true,
+                    payload: {build: j.build, target: j.target}
+                })
+                collection.recordSuccess(db, projectId, collector, "jvm_version", "real", now, finishedAt)
+                "Java ${j.build}"
+            }
         }
     }
     match analysis.framework {
         nil => nil
         f => {
             observation.ingest(db, {
-                projectId: projectId, collector: collectorName, kind: "framework_version", origin: "real",
+                projectId: projectId, collector: collector, kind: "framework_version", origin: "real",
                 observedAt: now, collectedAt: finishedAt, revision: nil, complete: true, payload: {name: f.name, version: f.version}
             })
-            collection.recordSuccess(db, projectId, collectorName, "framework_version", "real", now, finishedAt)
+            collection.recordSuccess(db, projectId, collector, "framework_version", "real", now, finishedAt)
             nil
         }
     }
-    none + {files: analysis.files, dependencies: len(analysis.dependencies), unresolved: len(analysis.unresolved), jvm: jvmText}
+    none + {files: analysis.files + len(locked), dependencies: len(mavenListed) + len(npmListed), unresolved: len(analysis.unresolved), jvm: jvmText}
 }
 
 /**

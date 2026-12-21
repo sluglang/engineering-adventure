@@ -44,3 +44,9 @@ max_files = 60
 # per project per run.
 maven_repository = "https://repo.maven.apache.org/maven2"
 max_poms = 80
+# The largest file read, in bytes (an npm lockfile can be several megabytes).
+max_file_bytes = 8388608
+# To read private GitHub repositories set a read-only token in the environment:
+#   SLUG__collectors__github_token=...
+# (a fine-grained token with "Contents: read" on the repositories to read).
+# Never write it in this file. It is sent only to raw.githubusercontent.com.

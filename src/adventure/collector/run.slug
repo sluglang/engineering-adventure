@@ -17,13 +17,11 @@ export type LastRun = {at: num, succeeded: bool, error: str|nil}
 
 type Row = {finished_at: num, outcome: str, error: str|nil}
 
-val collectorName = "github-maven"
-
 /**
  * The most recent attempt for a project, across the kinds this collector reads.
  */
 export val lastRun = fn(db:sqlite.Database, projectId:str):LastRun|nil {
-    val rows = sqlite.query(db, "SELECT finished_at, outcome, error FROM collection_run WHERE project_id = ? AND collector = ? AND origin = 'real' ORDER BY started_at DESC, id DESC LIMIT 1", projectId, collectorName) as list<Row>
+    val rows = sqlite.query(db, "SELECT finished_at, outcome, error FROM collection_run WHERE project_id = ? AND collector IN ('github-maven', 'github-npm') AND origin = 'real' ORDER BY started_at DESC, id DESC LIMIT 1", projectId) as list<Row>
     match rows {
         [r, ..._] => {at: r.finished_at, succeeded: r.outcome == "succeeded", error: r.error}
         _ => nil

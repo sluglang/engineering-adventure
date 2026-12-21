@@ -1,0 +1,200 @@
+val test = import("slug.test")
+val sqlite = import("slug.db.sqlite")
+val string = import("slug.string")
+val {map, filter} = import("slug.std")
+val db = import("adventure.persistence.db")
+val p = import("adventure.domain.portfolio")
+val observation = import("adventure.intelligence.observation")
+val npm = import("adventure.collector.npm")
+val source = import("adventure.collector.source")
+val build = import("adventure.collector.build")
+val web = import("adventure.collector.web")
+val run = import("adventure.collector.run")
+val osv = import("adventure.collector.osv")
+val policyModule = import("adventure.policy.policy")
+
+val lock = "{\"name\":\"app\",\"lockfileVersion\":3,\"packages\":{
+ \"\":{\"name\":\"app\",\"dependencies\":{\"express\":\"^4.18.0\",\"@nestjs/core\":\"^10\"},\"devDependencies\":{\"jest\":\"^29\"}},
+ \"node_modules/express\":{\"version\":\"4.18.2\"},
+ \"node_modules/@nestjs/core\":{\"version\":\"10.0.1\"},
+ \"node_modules/jest\":{\"version\":\"29.0.0\",\"dev\":true},
+ \"node_modules/qs\":{\"version\":\"6.5.0\"},
+ \"node_modules/express/node_modules/qs\":{\"version\":\"6.11.0\"},
+ \"node_modules/a/node_modules/qs\":{\"version\":\"6.11.0\"},
+ \"node_modules/alias\":{\"name\":\"real\",\"version\":\"1.0.0\"},
+ \"node_modules/web\":{\"resolved\":\"packages/web\",\"link\":true}
+}}"
+
+val label = fn(x:npm.Package):str { "${x.name}@${x.version}" }
+
+@test
+export val aLockfileSeparatesWhatTheProjectDeclaresFromWhatItPullsIn = fn() {
+    val a = npm.analyse(lock)
+    test.assertEqual(a.dependencies /> map(label), ["express@4.18.2", "@nestjs/core@10.0.1", "jest@29.0.0"])
+    test.assertEqual(a.dependencies /> map(fn(x:npm.Package):bool { x.dev }), [false, false, true])
+    // Nested copies are listed once per version; an alias is known by its real name; links are skipped.
+    test.assertEqual(a.transitive /> map(label), ["qs@6.5.0", "qs@6.11.0", "real@1.0.0"])
+    test.assertEqual(a.dependencies /> map(fn(x:npm.Package):str { x.ecosystem }), ["npm", "npm", "npm"])
+}
+
+@test
+export val aWorkspaceMembersDeclarationsCountAsDeclared = fn() {
+    val text = "{\"lockfileVersion\":3,\"packages\":{\"\":{\"workspaces\":[\"packages/*\"]},
+      \"packages/web\":{\"dependencies\":{\"left-pad\":\"1\"}}, \"node_modules/left-pad\":{\"version\":\"1.3.0\"}, \"node_modules/other\":{\"version\":\"2.0.0\"}}}"
+    val a = npm.analyse(text)
+    test.assertEqual(a.dependencies /> map(label), ["left-pad@1.3.0"])
+    test.assertEqual(a.transitive /> map(label), ["other@2.0.0"])
+}
+
+@test
+export val lockfilesWeCannotReadAreRefusedWithAReason = fn() {
+    val said = fn(text:str):str {
+        defer onerror(e) { return (e as {type: str, msg: str}).msg }
+        npm.analyse(text)
+        "read"
+    }
+    test.assertEqual(string.contains(said("{\"lockfileVersion\":1,\"dependencies\":{}}"), "version 1"), true)
+    test.assertEqual(said("[]"), "package-lock.json is not a JSON object")
+    test.assertEqual(said("{\"packages\":"), "package-lock.json is not valid JSON")
+}
+
+val fresh = fn() {
+    val d = db.open(":memory:")
+    db.migrate(d)
+    p.createGuild(d, "g1", "Web", 0)
+    p.createProject(d, "shop", "Shop", "g1", 0)
+    d
+}
+
+val base = "https://raw.githubusercontent.com/org/shop/main/"
+
+val serving = fn(files:map<str, str>):build.Fetch {
+    fn(url:str):build.Fetched {
+        match files[url] {
+            nil => {ok: false, body: "", error: "HTTP 404", status: 404}
+            body => {ok: true, body: body, error: "", status: 200}
+        }
+    }
+}
+
+@test
+export val anNpmSourceBecomesAnInventoryWithoutAJavaFailure = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "shop", "org/shop", "main", "", 1)
+    val report = build.collect(d, s, 1000, serving({[base + "package-lock.json"]: lock}), 0)
+    test.assertEqual(report.failure, nil)
+    test.assertEqual(report.dependencies, 3)
+    val o = observation.latest(d, "shop", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual([o.collector, o.complete], ["github-npm", true])
+    test.assertEqual(len(o.payload.dependencies as list<{name: str}>), 3)
+    test.assertEqual(len(o.payload.transitive as list<{name: str}>), 3)
+    // An npm project has no Java level, and is not marked failed for lacking one.
+    test.assertEqual(observation.latest(d, "shop", "jvm_version", "real"), nil)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM collection_run WHERE outcome = 'failed'") as list<{n: num}>)[0].n, 0)
+}
+
+@test
+export val aSourceWithNeitherFileReportsTheMissingPom = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "shop", "org/shop", "main", "", 1)
+    val report = build.collect(d, s, 1000, serving({}), 0)
+    test.assertEqual(report.failure, "pom.xml: HTTP 404")
+}
+
+@test
+export val aMavenAndAnNpmSourceOfOneProjectShareOneInventory = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "shop", "org/shop", "main", "", 1)
+    val pomText = "<project><groupId>g</groupId><artifactId>a</artifactId><version>1</version><properties><java.version>17</java.version></properties>
+      <dependencies><dependency><groupId>org.lib</groupId><artifactId>x</artifactId><version>1.0.0</version></dependency></dependencies></project>"
+    val files = {[base + "pom.xml"]: pomText, [base + "package-lock.json"]: lock}
+    build.collectProject(d, "shop", source.forProject(d, "shop"), 1000, serving(files), 0)
+    val o = observation.latest(d, "shop", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual((o.payload.dependencies as list<{name: str}>) /> map(fn(x:{name: str}):str { x.name }), ["org.lib:x", "express", "@nestjs/core", "jest"])
+    test.assertEqual(o.collector, "github-maven")
+    test.assertEqual((observation.latest(d, "shop", "jvm_version", "real") as observation.Observation).payload.build, "17")
+}
+
+val advisory = "{\"id\": \"GHSA-test-0002\", \"summary\": \"A test advisory\", \"database_specific\": {\"severity\": \"HIGH\"},
+  \"affected\": [{\"package\": {\"name\": \"qs\", \"ecosystem\": \"npm\"}, \"ranges\": [{\"type\": \"ECOSYSTEM\", \"events\": [{\"introduced\": \"0\"}, {\"fixed\": \"6.5.3\"}]}]}]}"
+
+// A fake OSV that only answers questions asked in the npm ecosystem; the third package listed is qs 6.5.0.
+val osvReader = fn(files:map<str, str>, answer:str):build.Reader {
+    {
+        fetch: fn(url:str):build.Fetched {
+            if (url == "https://api.osv.dev/v1/vulns/GHSA-test-0002") { {ok: true, body: advisory, error: "", status: 200} }
+            else { serving(files)(url) }
+        },
+        post: fn(url:str, body:str):build.Fetched {
+            if (!string.contains(body, "\"ecosystem\":\"npm\"") || string.contains(body, "\"ecosystem\":\"Maven\"")) { return {ok: false, body: "", error: "wrong ecosystem", status: 0} }
+            {ok: true, body: answer, error: "", status: 200}
+        },
+        pauseMs: 0
+    }
+}
+
+val answerForQs = fn(count:num, at:num):str {
+    val slots:list<str> = [0, 1, 2, 3, 4, 5, 6, 7] /> filter(fn(i:num):bool { i < count }) /> map(fn(i:num):str {
+        if (i == at) { "{\"vulns\": [{\"id\": \"GHSA-test-0002\", \"modified\": \"2026-01-01T00:00:00Z\"}]}" } else { "{}" }
+    })
+    "{\"results\": [${string.join(slots, ",")}]}"
+}
+
+@test
+export val aTransitivePackageGetsAVulnerabilityQuestThatOnlyMovingItSettles = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "shop", "org/shop", "main", "", 1)
+    // Queried: express, @nestjs/core, jest, then qs 6.5.0, qs 6.11.0, real 1.0.0.
+    val reader = osvReader({[base + "package-lock.json"]: lock}, answerForQs(6, 3))
+    run.collectAndSettle(d, "shop", 1000, reader, policyModule.defaults())
+    val quests = sqlite.query(d, "SELECT subject, size, base_xp, current_value FROM opportunity WHERE category = 'vulnerability' AND status = 'available'") as list<{subject: str, size: str, base_xp: num, current_value: str}>
+    test.assertEqual(quests /> map(fn(q:{subject: str, size: str, base_xp: num, current_value: str}):str { "${q.subject}:${q.size}:${q.base_xp}:${q.current_value}" }), ["qs:high:75:6.5.0"])
+    // The same advisory vanishing while qs 6.5.0 is still there is a withdrawal, never a payment.
+    val quiet = osvReader({[base + "package-lock.json"]: lock}, answerForQs(6, 99))
+    run.collectAndSettle(d, "shop", 2000, quiet, policyModule.defaults())
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM opportunity WHERE category = 'vulnerability' AND status = 'withdrawn'") as list<{n: num}>)[0].n, 1)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM xp_ledger") as list<{n: num}>)[0].n, 0)
+}
+
+@test
+export val upgradingThePackageSettlesItAndPaysOnce = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "shop", "org/shop", "main", "", 1)
+    run.collectAndSettle(d, "shop", 1000, osvReader({[base + "package-lock.json"]: lock}, answerForQs(6, 3)), policyModule.defaults())
+    // qs 6.5.0 becomes 6.11.0 everywhere: the vulnerable version is gone.
+    val upgraded = string.replace(lock, "\"node_modules/qs\":{\"version\":\"6.5.0\"}", "\"node_modules/qs\":{\"version\":\"6.11.0\"}")
+    run.collectAndSettle(d, "shop", 2000, osvReader({[base + "package-lock.json"]: upgraded}, answerForQs(5, 99)), policyModule.defaults())
+    val done = sqlite.query(d, "SELECT status FROM opportunity WHERE category = 'vulnerability'") as list<{status: str}>
+    test.assertEqual(done /> map(fn(r:{status: str}):str { r.status }), ["completed"])
+    test.assertEqual((sqlite.query(d, "SELECT SUM(base_xp) AS xp FROM xp_ledger") as list<{xp: num}>)[0].xp, 75)
+}
+
+@test
+export val policyTargetsForNpmPackagesAndDirectPackagesOnly = fn() {
+    val policy = policyModule.parse(string.fromBytes(asset("policy/default.toml")) + "\n[npm.\"express\"]\ntarget = \"4.19.2\"\n[npm.\"qs\"]\ntarget = \"6.12.0\"\n")
+    test.assertEqual([policy.dependencyTargets["express"], policy.dependencyTargets["qs"]], ["4.19.2", "6.12.0"])
+    val d = fresh()
+    defer { sqlite.close(d) }
+    source.add(d, "shop", "org/shop", "main", "", 1)
+    run.collectAndSettle(d, "shop", 1000, osvReader({[base + "package-lock.json"]: lock}, answerForQs(6, 99)), policy)
+    val subjects = sqlite.query(d, "SELECT subject FROM opportunity WHERE category = 'dependency_upgrade'") as list<{subject: str}>
+    // express is declared, qs is not: only express has a quest.
+    test.assertEqual(subjects /> map(fn(r:{subject: str}):str { r.subject }), ["express"])
+}
+
+@test
+export val theTokenTravelsOnlyToRawGithub = fn() {
+    test.assertEqual(web.credentialsFor("https://raw.githubusercontent.com/org/r/main/f", "s3cret"), {"authorization": "Bearer s3cret"})
+    test.assertEqual(web.credentialsFor("https://api.osv.dev/v1/querybatch", "s3cret"), {})
+    test.assertEqual(web.credentialsFor("https://repo.maven.apache.org/maven2/x", "s3cret"), {})
+    test.assertEqual(web.credentialsFor("https://raw.githubusercontent.com.evil.example/x", "s3cret"), {})
+    test.assertEqual(web.credentialsFor("https://raw.githubusercontent.com/org/r/main/f", ""), {})
+    // What a person reads about a 404 never carries the token.
+    test.assertEqual(string.contains(web.missingHint("s3cret"), "s3cret"), false)
+    test.assertEqual(string.contains(web.missingHint(""), "no access token"), true)
+}
