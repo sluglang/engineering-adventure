@@ -20,6 +20,19 @@ export type Assessed = {name: str, version: str}
  */
 export type Jvm = {build: num, target: num, runtime: num}
 
+/**
+ * Packages an inventory lists but could not give a version (left to a parent
+ * that could not be read, a version range). Their state is unknown, which is
+ * neither "upgraded" nor "gone". Inventories without the key list none.
+ */
+export val unresolvedIn = fn(o:observation.Observation):list<str> { (o.payload.unresolved ?? []) as list<str> }
+
+/**
+ * The same for a vulnerability observation: packages that were not checked
+ * because their version was unknown.
+ */
+export val unknownIn = fn(o:observation.Observation):list<str> { (o.payload.unknown ?? []) as list<str> }
+
 export val dependenciesIn = fn(o:observation.Observation):list<Dep> { o.payload.dependencies as list<Dep> }
 
 export val findingsIn = fn(o:observation.Observation):list<Finding> { o.payload.findings as list<Finding> }

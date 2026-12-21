@@ -130,7 +130,8 @@ val assess = fn(q:Opportunity, c:evidence.Context):Verdict {
     if (!usable(s)) { return unverifiable(unusableReason(s)) }
     if (q.category == "dependency_upgrade") {
         match std.find(depsOf(c), fn(d) { d.name == q.subject }) {
-            nil => withdraw("the dependency is no longer present")
+            nil => if (contains(evidence.unresolvedIn(c.deps.observation as observation.Observation), q.subject)) { unverifiable("the dependency's version cannot be determined") }
+                   else { withdraw("the dependency is no longer present") }
             d => if (c.policy.dependencyTargets[q.subject] == nil) { withdraw("no approved target any more") }
                  else if (version.isBelow(d.version, q.target)) { withdraw("the approved target changed") }
                  else { keep }

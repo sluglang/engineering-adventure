@@ -156,7 +156,7 @@ export val collect = fn(db:sqlite.Database, projectId:str, now:num, reader:build
     observation.ingest(db, {
         projectId: projectId, collector: collectorName, kind: "vulnerability", origin: "real",
         observedAt: now, collectedAt: now + 1, revision: nil, complete: true,
-        payload: {assessed: assessed, advisories: advisories}
+        payload: {assessed: assessed, advisories: advisories, unknown: evidence.unresolvedIn(inventory as observation.Observation) as json.Json}
     })
     collection.recordSuccess(db, projectId, collectorName, "vulnerability", "real", now, now + 1)
     {projectId: projectId, assessed: len(deps), advisories: len(advisories), failure: nil}

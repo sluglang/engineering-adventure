@@ -81,3 +81,18 @@ collection.
 1. Maven Central as the default repository, configurable: agreed.
 2. Imported BOMs are included: agreed.
 3. Direct dependencies only, not the transitive tree: agreed.
+
+## Implementation notes (2026-12-20)
+
+- **Unknown is neither moved nor gone.** A package left unresolved (a parent or BOM
+  that cannot be had, a version range) is listed in the inventory's `unresolved`
+  and carried into the vulnerability observation as `unknown`. A vulnerability
+  quest does not complete on it, and a dependency quest on it becomes
+  unverifiable instead of withdrawn. Parent bumps change many versions at once,
+  so this is required for correctness.
+- **SNAPSHOT parents are skipped without a fetch** (their dependencies stay
+  unresolved), as decided.
+- **Deferred:** decision item 5 (a parent kept in the same repository at
+  `relativePath`) is not implemented; only POMs read downward from a source root
+  are matched before the repository is tried. A parent that is not published
+  leaves its dependencies unresolved. Struts shows the effect (26 unresolved).

@@ -499,8 +499,9 @@ export val theFetchBudgetAndASlowDownAnswerStopTheRepositoryReads = fn() {
     val slow:repository.Net = {fetch: fn(url:str):repository.Answer { {ok: false, body: "", error: "HTTP 429", status: 429} }, pauseMs: 0}
     val blocked = repository.inherit(d, child, [], 1000, slow, 10)
     test.assertEqual(blocked.blocked, true)
-    // A SNAPSHOT is never kept.
+    // A SNAPSHOT is never fetched or kept.
     val snap = pom.parse("<project><artifactId>x</artifactId><parent><groupId>org.demo</groupId><artifactId>parent-pom</artifactId><version>1-SNAPSHOT</version></parent></project>")
-    repository.inherit(d, snap, [], 1000, {fetch: serving({["https://repo.maven.apache.org/maven2/org/demo/parent-pom/1-SNAPSHOT/parent-pom-1-SNAPSHOT.pom"]: parentPom}), pauseMs: 0}, 10)
+    val skipped = repository.inherit(d, snap, [], 1000, {fetch: serving({["https://repo.maven.apache.org/maven2/org/demo/parent-pom/1-SNAPSHOT/parent-pom-1-SNAPSHOT.pom"]: parentPom}), pauseMs: 0}, 10)
+    test.assertEqual([skipped.fetched, len(skipped.inherited.chain), len(skipped.failed)], [0, 0, 0])
     test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM maven_pom") as list<{n: num}>)[0].n, 0)
 }
