@@ -8,6 +8,7 @@ val collection = import("adventure.intelligence.collection")
 val pom = import("adventure.collector.pom")
 val maven = import("adventure.collector.maven")
 val source = import("adventure.collector.source")
+val repository = import("adventure.collector.repository")
 
 /**
  * The build-file collector: reads a project's Maven POMs (and the POMs of
@@ -40,6 +41,8 @@ export type Reader = {fetch: Fetch, post: fn(str, str):Fetched, pauseMs: num}
 export val refusePost = fn(url:str, body:str):Fetched { {ok: false, body: "", error: "posting is not available", status: 0} }
 
 export type Report = {projectId: str, files: num, dependencies: num, unresolved: num, jvm: str|nil, failure: str|nil}
+
+type Inheriting = {parts: list<maven.Analysis>, failed: list<str>, spent: num, blocked: bool}
 
 val collectorName = "github-maven"
 
@@ -108,11 +111,29 @@ export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<s
         fail(db, projectId, ["dependency_inventory", "jvm_version"], now, why)
         return none + {failure: why}
     }
-    val analysis = maven.merge(usable /> map(fn(r:Reading):maven.Analysis { maven.analyse(r.poms[0], r.poms[1:len(r.poms)]) }))
+    // Versions a project leaves to its parent or a BOM come from the repository, within a fetch budget.
+    val net:repository.Net = {fetch: fetch, pauseMs: pauseMs}
+    val everyKnown = usable /> reduce([], fn(acc:list<pom.Pom>, r:Reading):list<pom.Pom> { acc + r.poms })
+    val start:Inheriting = {parts: [], failed: [], spent: 0, blocked: false}
+    val inheriting = usable /> reduce(start, fn(acc:Inheriting, r:Reading):Inheriting {
+        val got = if (acc.blocked) { {inherited: maven.noInheritance, failed: [], fetched: 0, blocked: true} }
+                  else { repository.inherit(db, r.poms[0], everyKnown, now, net, repository.maxFetches() - acc.spent) }
+        {
+            parts: acc.parts :+ maven.analyse(r.poms[0], r.poms[1:len(r.poms)], got.inherited),
+            failed: acc.failed + got.failed, spent: acc.spent + got.fetched, blocked: acc.blocked || got.blocked
+        }
+    })
+    if (inheriting.blocked) {
+        val why = "the host asked us to slow down (${inheriting.failed[len(inheriting.failed) - 1]}); will retry later"
+        fail(db, projectId, ["dependency_inventory", "jvm_version"], now, why)
+        return none + {failure: why}
+    }
+    val analysis = maven.merge(inheriting.parts)
     val leftover = gathered /> reduce(0, fn(n:num, r:Reading):num { n + len(r.queue) })
     // A file that could not be read, or modules left unread, leaves the inventory partial.
-    val complete = len(failures) == 0 && leftover == 0 && skipped == 0 && len(usable) == len(gathered)
-    val partial = failures + (if (leftover > 0) { ["module limit reached"] } else { [] })
+    val complete = len(failures) == 0 && len(inheriting.failed) == 0 && leftover == 0 && skipped == 0 && len(usable) == len(gathered)
+    val failures2 = failures + inheriting.failed
+    val partial = failures2 + (if (leftover > 0) { ["module limit reached"] } else { [] })
     val finishedAt = now + 1
     val inventory:map<str, json.Json> = {
         dependencies: analysis.dependencies as json.Json, unresolved: analysis.unresolved as json.Json,

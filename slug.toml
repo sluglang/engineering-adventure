@@ -38,3 +38,9 @@ interval_minutes = 60
 # Milliseconds between requests, and the most POM files read for one source.
 pause_ms = 1000
 max_files = 60
+# Parent and BOM POMs (versions a project leaves to its parent) are read from a
+# Maven repository, once each (kept in the database). Point maven_repository at
+# your own Nexus or Artifactory if you have one; max_poms caps network fetches
+# per project per run.
+maven_repository = "https://repo.maven.apache.org/maven2"
+max_poms = 80

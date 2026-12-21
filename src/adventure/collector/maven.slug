@@ -12,7 +12,7 @@ val pom = import("adventure.collector.pom")
  * dependency: the project then has no quest for it, which understates what
  * could be done but never invents anything.
  */
-export type Found = {name: str, version: str, direct: bool}
+export type Found = {name: str, version: str, direct: bool, managedBy: str}
 
 export type Jvm = {build: str, target: str}
 
@@ -24,17 +24,49 @@ export type Analysis = {
 
 type Gathered = {found: list<Found>, unresolved: list<str>, seen: list<str>}
 
-val effectiveProperties = fn(root:pom.Pom, others:list<pom.Pom>):map<str, str> {
+/**
+ * What a project inherits: its parent chain (nearest first) and the BOMs those
+ * POMs import, in the order Maven consults them. Fetched by `repository.slug`.
+ */
+export type Inherited = {chain: list<pom.Pom>, boms: list<pom.Pom>}
+
+export val noInheritance:Inherited = {chain: [], boms: []}
+
+val backwards = fn(items:list<pom.Pom>):list<pom.Pom> {
+    val n = len(items)
+    val go = fn(i:num, acc:list<pom.Pom>):list<pom.Pom> { if (i >= n) { acc } else { recur(i + 1, acc :+ items[n - 1 - i]) } }
+    go(0, [])
+}
+
+val parentVersion = fn(p:pom.Pom):str { match p.parent { nil => ""; q => q.version } }
+
+val parentGroup = fn(p:pom.Pom):str { match p.parent { nil => ""; q => q.groupId } }
+
+/**
+ * A POM's own view of itself, for the values Maven fills in: `${project.version}`
+ * in a BOM is the BOM's version, not the importing project's.
+ */
+val selfContext = fn(p:pom.Pom, properties:map<str, str>):map<str, str> {
+    val version = p.version ?? parentVersion(p)
+    val group = p.groupId ?? parentGroup(p)
+    properties + {
+        "project.version": version, "version": version, "project.groupId": group, "groupId": group,
+        "project.artifactId": p.artifactId ?? ""
+    }
+}
+
+val effectiveProperties = fn(root:pom.Pom, others:list<pom.Pom>, inherited:Inherited):map<str, str> {
+    // Farthest ancestor first, so the nearer one and the project's own win, as in Maven.
+    val fromParents = backwards(inherited.chain) /> reduce({}, fn(acc:map<str, str>, p:pom.Pom):map<str, str> { acc + p.properties })
     val own = others /> reduce(root.properties, fn(acc:map<str, str>, p:pom.Pom):map<str, str> { acc + p.properties })
-    val version = root.version ?? (match root.parent { nil => ""; p => p.version })
-    val group = root.groupId ?? (match root.parent { nil => ""; p => p.groupId })
+    val version = root.version ?? parentVersion(root)
+    val group = root.groupId ?? parentGroup(root)
     val builtin:map<str, str> = {
         "project.version": version, "version": version, "project.groupId": group, "groupId": group,
-        "project.artifactId": root.artifactId ?? "", "project.parent.version": match root.parent { nil => ""; p => p.version },
-        "parent.version": match root.parent { nil => ""; p => p.version },
-        "project.parent.groupId": match root.parent { nil => ""; p => p.groupId }
+        "project.artifactId": root.artifactId ?? "", "project.parent.version": parentVersion(root),
+        "parent.version": parentVersion(root), "project.parent.groupId": parentGroup(root)
     }
-    builtin + own
+    builtin + fromParents + own
 }
 
 /**
@@ -114,20 +146,39 @@ val frameworkOf = fn(root:pom.Pom):Framework|nil {
     }
 }
 
+type Entry = {version: str, from: str}
+
 /**
- * Combines the root POM with the POMs of its modules. A dependency on one of the
- * project's own modules is not a dependency to upgrade and is left out.
+ * Adds a managed version unless an earlier (nearer, more specific) one is there.
  */
-export val analyse = fn(root:pom.Pom, modules:list<pom.Pom>):Analysis {
+val manage = fn(acc:map<str, Entry>, p:pom.Pom, context:map<str, str>, from:str):map<str, Entry> {
+    p.managed /> reduce(acc, fn(m:map<str, Entry>, d:pom.Dependency):map<str, Entry> {
+        val version = match d.version { nil => nil; v => pom.expand(v, context) }
+        val name = nameOf(expandedGroup(d.groupId, context), d.artifactId)
+        if (version == nil || d.scope == "import" || m[name] != nil) { m } else { m + {[name]: {version: version as str, from: from}} }
+    })
+}
+
+/**
+ * Combines the root POM with the POMs of its modules, and what the project
+ * inherits. A dependency's version is its own, else the project's
+ * `dependencyManagement`, else the parent chain's, else an imported BOM's, with
+ * the project's properties winning over inherited ones. A dependency on one of
+ * the project's own modules is not a dependency to upgrade and is left out.
+ */
+export val analyse = fn(root:pom.Pom, modules:list<pom.Pom>, inherited:Inherited = noInheritance):Analysis {
     val everyPom = [root] + modules
-    val properties = effectiveProperties(root, modules)
+    val properties = effectiveProperties(root, modules, inherited)
     val group = properties["project.groupId"] ?? ""
     val internal = everyPom /> map(fn(p:pom.Pom):str { nameOf(p.groupId ?? group, p.artifactId ?? "") })
-    val managed = everyPom /> reduce({}, fn(acc:map<str, str>, p:pom.Pom):map<str, str> {
-        p.managed /> reduce(acc, fn(m:map<str, str>, d:pom.Dependency):map<str, str> {
-            val version = match d.version { nil => nil; v => pom.expand(v, properties) }
-            if (version == nil || d.scope == "import") { m } else { m + {[nameOf(expandedGroup(d.groupId, properties), d.artifactId)]: version as str} }
-        })
+    val none:map<str, Entry> = {}
+    val ownManaged = everyPom /> reduce(none, fn(acc:map<str, Entry>, p:pom.Pom):map<str, Entry> { manage(acc, p, properties, "") })
+    val withParents = inherited.chain /> reduce(ownManaged, fn(acc:map<str, Entry>, p:pom.Pom):map<str, Entry> {
+        manage(acc, p, selfContext(p, properties), "parent:${p.artifactId ?? ""}")
+    })
+    // A BOM is read in its own context: its properties are not overridden by the importer.
+    val managed = inherited.boms /> reduce(withParents, fn(acc:map<str, Entry>, p:pom.Pom):map<str, Entry> {
+        manage(acc, p, selfContext(p, p.properties), "bom:${p.artifactId ?? ""}")
     })
     val start:Gathered = {found: [], unresolved: [], seen: []}
     val gathered = everyPom /> reduce(start, fn(acc:Gathered, p:pom.Pom):Gathered {
@@ -135,9 +186,11 @@ export val analyse = fn(root:pom.Pom, modules:list<pom.Pom>):Analysis {
             val name = nameOf(expandedGroup(d.groupId, properties), d.artifactId)
             if (contains(g.seen, name) || contains(internal, name)) { return g }
             val declared = match d.version { nil => nil; v => pom.expand(v, properties) }
-            val effective = declared ?? managed[name]
+            val entry = managed[name]
+            val effective:str|nil = declared ?? (match entry { nil => nil; e => e.version })
+            val from = if (declared != nil) { "" } else { match entry { nil => ""; e => e.from } }
             if (effective == nil || !usable(effective as str)) { g + {unresolved: g.unresolved :+ name, seen: g.seen :+ name} }
-            else { g + {found: g.found :+ {name: name, version: effective as str, direct: true}, seen: g.seen :+ name} }
+            else { g + {found: g.found :+ {name: name, version: effective as str, direct: true, managedBy: from}, seen: g.seen :+ name} }
         })
     })
     {

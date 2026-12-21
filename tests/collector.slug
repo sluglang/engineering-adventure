@@ -8,6 +8,7 @@ val pom = import("adventure.collector.pom")
 val maven = import("adventure.collector.maven")
 val source = import("adventure.collector.source")
 val build = import("adventure.collector.build")
+val repository = import("adventure.collector.repository")
 val evidence = import("adventure.opportunity.evidence")
 val osv = import("adventure.collector.osv")
 val run = import("adventure.collector.run")
@@ -153,6 +154,28 @@ val serving = fn(files:map<str, str>):build.Fetch {
 
 val base = "https://raw.githubusercontent.com/org/repo/main/"
 
+// The parent chain of bootPom, as a Maven repository would serve it.
+val central = "https://repo.maven.apache.org/maven2/org/springframework/boot/"
+val starterParent = "<project><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-parent</artifactId><version>4.2.0</version>
+  <parent><groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId><version>4.2.0</version></parent>
+  <properties><java.version>11</java.version></properties></project>"
+val bootDependencies = "<project><groupId>org.springframework.boot</groupId><artifactId>spring-boot-dependencies</artifactId><version>4.2.0</version>
+  <properties><jackson-bom.version>2.99.0</jackson-bom.version></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.springframework.boot</groupId><artifactId>spring-boot-starter-web</artifactId><version>\${project.version}</version></dependency>
+    <dependency><groupId>com.fasterxml.jackson</groupId><artifactId>jackson-bom</artifactId><version>\${jackson-bom.version}</version><type>pom</type><scope>import</scope></dependency>
+  </dependencies></dependencyManagement></project>"
+val jacksonBom = "<project><groupId>com.fasterxml.jackson</groupId><artifactId>jackson-bom</artifactId><version>2.99.0</version>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-annotations</artifactId><version>\${project.version}</version></dependency>
+  </dependencies></dependencyManagement></project>"
+val bootParents:map<str, str> = {
+    [central + "spring-boot-starter-parent/4.2.0/spring-boot-starter-parent-4.2.0.pom"]: starterParent,
+    [central + "spring-boot-dependencies/4.2.0/spring-boot-dependencies-4.2.0.pom"]: bootDependencies,
+    ["https://repo.maven.apache.org/maven2/com/fasterxml/jackson/jackson-bom/2.99.0/jackson-bom-2.99.0.pom"]: jacksonBom
+}
+val withBoot = fn(files:map<str, str>):map<str, str> { files + bootParents }
+
 @test
 export val sourcesAreValidatedSoOnlyTheFixedHostIsEverRead = fn() {
     val d = fresh()
@@ -174,9 +197,9 @@ export val collectingRecordsRealObservationsAndRunsAndIsRepeatable = fn() {
     val d = fresh()
     defer { sqlite.close(d) }
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
-    val fetch = serving({[base + "pom.xml"]: bootPom})
+    val fetch = serving(withBoot({[base + "pom.xml"]: bootPom}))
     val report = build.collect(d, s, 1000, fetch, 0)
-    test.assertEqual([report.files, report.dependencies, report.unresolved, report.jvm, report.failure], [1, 2, 1, "Java 17", nil])
+    test.assertEqual([report.files, report.dependencies, report.unresolved, report.jvm, report.failure], [1, 3, 0, "Java 17", nil])
     val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
     test.assertEqual(inventory.complete, true)
     test.assertEqual(inventory.origin, "real")
@@ -202,7 +225,8 @@ export val modulesAreReadWithinTheLimitAndAMissingOneMakesTheInventoryPartial = 
     test.assertEqual(report.files, 2)
     val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
     test.assertEqual(inventory.complete, false)
-    test.assertEqual(len(inventory.payload.partial as list<str>), 1)
+    // The missing module, and the imported BOM the repository does not have.
+    test.assertEqual(len(inventory.payload.partial as list<str>), 2)
 }
 
 @test
@@ -210,7 +234,7 @@ export val aFailedFetchIsRecordedAndNeverErasesWhatWasKnown = fn() {
     val d = fresh()
     defer { sqlite.close(d) }
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
-    build.collect(d, s, 1000, serving({[base + "pom.xml"]: bootPom}), 0)
+    build.collect(d, s, 1000, serving(withBoot({[base + "pom.xml"]: bootPom})), 0)
     val report = build.collect(d, s, 2000, serving({}), 0)
     test.assertEqual(report.failure, "pom.xml: HTTP 404")
     test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).observedAt, 1000)
@@ -241,7 +265,7 @@ export val duenessFollowsTheLastAttemptSoFailuresRetryLaterNotAtOnce = fn() {
     test.assertEqual(run.due(d, 5 * hour + 1000, hour), [])
     test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, false)
     test.assertEqual(len(run.due(d, 6 * hour + 5000, hour)), 1)
-    test.assertEqual(run.runDue(d, 6 * hour + 5000, hour, {fetch: serving({[base + "pom.xml"]: bootPom}), pauseMs: 0, post: build.refusePost}, policyModule.defaults()), 1)
+    test.assertEqual(run.runDue(d, 6 * hour + 5000, hour, {fetch: serving(withBoot({[base + "pom.xml"]: bootPom})), pauseMs: 0, post: build.refusePost}, policyModule.defaults()), 1)
     test.assertEqual((run.lastRun(d, "petclinic") as run.LastRun).succeeded, true)
 }
 
@@ -319,7 +343,7 @@ export val anUnknownRuntimeIsNotZeroAndNotLegacy = fn() {
     val d = fresh()
     defer { sqlite.close(d) }
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
-    build.collect(d, s, 1000, serving({[base + "pom.xml"]: bootPom}), 0)
+    build.collect(d, s, 1000, serving(withBoot({[base + "pom.xml"]: bootPom})), 0)
     val o = observation.latest(d, "petclinic", "jvm_version", "real") as observation.Observation
     test.assertEqual(evidence.jvmIn(o).runtime, 0)
     test.assertEqual(evidence.lowestJvmIn(o), 17)
@@ -351,16 +375,16 @@ export val advisoriesBecomeARealObservationAndAVulnerabilityQuest = fn() {
     val d = fresh()
     defer { sqlite.close(d) }
     source.add(d, "petclinic", "org/repo", "main", "", 1)
-    // The inventory lists webjars-locator-lite first and jackson-databind second.
-    val answer = "{\"results\": [{}, {\"vulns\": [{\"id\": \"GHSA-test-0001\", \"modified\": \"2026-01-01T00:00:00Z\"}]}]}"
-    val reader = osvReader({[base + "pom.xml"]: bootPom}, answer)
+    // The inventory lists spring-boot-starter-web, webjars-locator-lite, then jackson-databind.
+    val answer = "{\"results\": [{}, {}, {\"vulns\": [{\"id\": \"GHSA-test-0001\", \"modified\": \"2026-01-01T00:00:00Z\"}]}]}"
+    val reader = osvReader(withBoot({[base + "pom.xml"]: bootPom}), answer)
     run.collectAndSettle(d, "petclinic", 1000, reader, policyModule.defaults())
     val o = observation.latest(d, "petclinic", "vulnerability", "real") as observation.Observation
     test.assertEqual(o.collector, "osv")
     val found = o.payload.advisories as list<{id: str, package: str, version: str, severity: str, fixedIn: list<str>, summary: str}>
     test.assertEqual(len(found), 1)
     test.assertEqual([found[0].package, found[0].version, found[0].severity, found[0].fixedIn], ["com.fasterxml.jackson.core:jackson-databind", "2.15.4", "high", ["2.15.5"]])
-    test.assertEqual(len(o.payload.assessed as list<{name: str}>), 2)
+    test.assertEqual(len(o.payload.assessed as list<{name: str}>), 3)
     // The quest exists, with the severity's XP (75 for high).
     val quests = sqlite.query(d, "SELECT category, size, base_xp FROM opportunity WHERE category = 'vulnerability'") as list<{category: str, size: str, base_xp: num}>
     test.assertEqual(len(quests), 1)
@@ -376,7 +400,7 @@ export val anAdvisoryServiceFailureRecordsARunAndLeavesEarlierDataAlone = fn() {
     defer { sqlite.close(d) }
     source.add(d, "petclinic", "org/repo", "main", "", 1)
     val down:build.Reader = {
-        fetch: serving({[base + "pom.xml"]: bootPom}),
+        fetch: serving(withBoot({[base + "pom.xml"]: bootPom})),
         post: fn(url:str, body:str):build.Fetched { {ok: false, body: "", error: "HTTP 503", status: 503} },
         pauseMs: 0
     }
@@ -394,9 +418,9 @@ export val aPartialInventoryNeverPaysAVulnerabilityQuest = fn() {
     defer { sqlite.close(d) }
     source.add(d, "petclinic", "org/repo", "main", "", 1)
     source.add(d, "petclinic", "org/other", "main", "", 2)
-    val answer = "{\"results\": [{}, {\"vulns\": [{\"id\": \"GHSA-test-0001\", \"modified\": \"2026-01-01T00:00:00Z\"}]}, {}, {}]}"
+    val answer = "{\"results\": [{}, {}, {\"vulns\": [{\"id\": \"GHSA-test-0001\", \"modified\": \"2026-01-01T00:00:00Z\"}]}, {}, {}]}"
     val other = "https://raw.githubusercontent.com/org/other/main/pom.xml"
-    val both = osvReader({[base + "pom.xml"]: bootPom, [other]: secondPom}, answer)
+    val both = osvReader(withBoot({[base + "pom.xml"]: bootPom, [other]: secondPom}), answer)
     run.collectAndSettle(d, "petclinic", 1000, both, policyModule.defaults())
     test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM opportunity WHERE category = 'vulnerability' AND status = 'available'") as list<{n: num}>)[0].n, 1)
     // The first source is unreachable: the inventory is partial and lacks jackson-databind.
@@ -407,4 +431,76 @@ export val aPartialInventoryNeverPaysAVulnerabilityQuest = fn() {
     test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM xp_ledger") as list<{n: num}>)[0].n, 0)
     val failures = sqlite.query(d, "SELECT error FROM collection_run WHERE kind = 'vulnerability' AND outcome = 'failed'") as list<{error: str}>
     test.assertEqual(len(failures), 1)
+}
+
+val childPom = "<project><groupId>org.demo</groupId><artifactId>child</artifactId><version>1</version>
+  <parent><groupId>org.demo</groupId><artifactId>parent-pom</artifactId><version>1</version></parent>
+  <properties><lib.version>2.0</lib.version></properties>
+  <dependencies>
+    <dependency><groupId>org.lib</groupId><artifactId>lib</artifactId></dependency>
+    <dependency><groupId>org.lib</groupId><artifactId>other</artifactId></dependency>
+    <dependency><groupId>org.lib</groupId><artifactId>unmanaged</artifactId></dependency>
+  </dependencies></project>"
+val parentPom = "<project><groupId>org.demo</groupId><artifactId>parent-pom</artifactId><version>1</version>
+  <properties><lib.version>1.0</lib.version></properties>
+  <dependencyManagement><dependencies>
+    <dependency><groupId>org.lib</groupId><artifactId>lib</artifactId><version>\${lib.version}</version></dependency>
+    <dependency><groupId>org.lib</groupId><artifactId>other</artifactId><version>5.5</version></dependency>
+  </dependencies></dependencyManagement></project>"
+val parentUrl = "https://repo.maven.apache.org/maven2/org/demo/parent-pom/1/parent-pom-1.pom"
+
+@test
+export val aProjectsOwnPropertiesBeatItsParentsAndTheParentSuppliesTheRest = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    build.collect(d, s, 1000, serving({[base + "pom.xml"]: childPom, [parentUrl]: parentPom}), 0)
+    val o = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual(o.complete, true)
+    val found = o.payload.dependencies as list<{name: str, version: str, managedBy: str}>
+    test.assertEqual(found /> map(fn(x:{name: str, version: str, managedBy: str}):str { "${x.name}=${x.version} (${x.managedBy})" }),
+        ["org.lib:lib=2.0 (parent:parent-pom)", "org.lib:other=5.5 (parent:parent-pom)"])
+    test.assertEqual(o.payload.unresolved, ["org.lib:unmanaged"])
+}
+
+@test
+export val releasePomsAreKeptSoTheRepositoryIsReadOnce = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    build.collect(d, s, 1000, serving({[base + "pom.xml"]: childPom, [parentUrl]: parentPom}), 0)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM maven_pom") as list<{n: num}>)[0].n, 1)
+    // The repository is unreachable now; the kept parent is enough and the inventory is complete.
+    val report = build.collect(d, s, 2000, serving({[base + "pom.xml"]: childPom}), 0)
+    test.assertEqual(report.dependencies, 2)
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).complete, true)
+}
+
+@test
+export val aParentThatCannotBeHadLeavesItsDependenciesUnresolvedAndTheInventoryPartial = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val report = build.collect(d, s, 1000, serving({[base + "pom.xml"]: childPom}), 0)
+    test.assertEqual(report.dependencies, 0)
+    val o = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
+    test.assertEqual(o.complete, false)
+    test.assertEqual(len(o.payload.partial as list<str>), 1)
+}
+
+@test
+export val theFetchBudgetAndASlowDownAnswerStopTheRepositoryReads = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val child = pom.parse(childPom)
+    val net:repository.Net = {fetch: serving({[parentUrl]: parentPom}), pauseMs: 0}
+    val none = repository.inherit(d, child, [], 1000, net, 0)
+    test.assertEqual([none.fetched, len(none.inherited.chain), len(none.failed)], [0, 0, 1])
+    val slow:repository.Net = {fetch: fn(url:str):repository.Answer { {ok: false, body: "", error: "HTTP 429", status: 429} }, pauseMs: 0}
+    val blocked = repository.inherit(d, child, [], 1000, slow, 10)
+    test.assertEqual(blocked.blocked, true)
+    // A SNAPSHOT is never kept.
+    val snap = pom.parse("<project><artifactId>x</artifactId><parent><groupId>org.demo</groupId><artifactId>parent-pom</artifactId><version>1-SNAPSHOT</version></parent></project>")
+    repository.inherit(d, snap, [], 1000, {fetch: serving({["https://repo.maven.apache.org/maven2/org/demo/parent-pom/1-SNAPSHOT/parent-pom-1-SNAPSHOT.pom"]: parentPom}), pauseMs: 0}, 10)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM maven_pom") as list<{n: num}>)[0].n, 0)
 }

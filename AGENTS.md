@@ -68,11 +68,14 @@ failures before changing the environment.
     `pom.slug` (Maven POM tag scanner: coordinates, parent, properties, direct and
     managed dependencies, modules, compiler settings; `expand` resolves `\${x}` or
     refuses), `maven.slug` (effective versions, Java level, framework; parent- or
-    BOM-managed versions are `unresolved`, never guessed), `source.slug` (the
+    BOM-managed versions are resolved via `repository.slug`; what cannot be had stays `unresolved`, never guessed), `source.slug` (the
     `project_source` table; public GitHub repos only, fixed host, strictly
     validated), `build.slug` (reads POMs one at a time with a pause and a file limit,
     records `real` observations and collection runs; `Reader` = fetch + pause so
-    tests never touch the network), `web.slug` (the only network code,
+    tests never touch the network), `repository.slug` (parent chain and imported BOM POMs by coordinates from
+    `collectors.maven_repository`, kept in `maven_pom`, migration 18; record
+    `2026-12-20-parent-managed-versions.md`; `maven.analyse` takes the
+    `Inherited` result), `web.slug` (the only network code,
     `slug.net.fetch`: `get`/`post` with the User-Agent `engineering-adventure-collector`),
     `osv.slug` (OSV.dev batch query on the latest real inventory, advisory details
     cached in `advisory_detail`, migration 17; writes `real` `vulnerability`
