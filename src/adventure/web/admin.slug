@@ -309,13 +309,13 @@ val vulnerabilitiesPage = fn(office:Office, visit:Visit, notice:str, error:str):
     val open = board.list(office.db, ["available", "partially_satisfied", "unverifiable"]) /> filter(fn(l:board.Listing):bool { l.quest.category == "vulnerability" })
     val rows:list<any> = open /> map(fn(l:board.Listing):any {
         val c = evidence.contextFor(office.db, l.quest.projectId, ctx.origin, ctx.now, ctx.policy, ctx.freshness)
-        val advisory = std.find(evidence.advisoriesOf(c), fn(a:evidence.Advisory):bool { "${l.quest.projectId}:vulnerability:${a.id}@${a.package}" == string.split(l.quest.key, "#")[0] })
+        val listed = evidence.advisoriesOf(c) /> filter(fn(a:evidence.Advisory):bool { a.package == l.quest.subject })
         {
             project: l.projectName, package: l.quest.subject, severity: l.quest.size, version: l.quest.current, xp: l.quest.baseXp,
-            status: format.statusLabel(l.quest.status),
-            advisory: match advisory { nil => "no longer listed"; a => a.id },
-            summary: match advisory { nil => ""; a => a.summary },
-            fixedIn: match advisory { nil => ""; a => string.join(a.fixedIn, ", ") }
+            status: format.statusLabel(l.quest.status), count: len(listed), none: len(listed) == 0,
+            advisories: listed /> map(fn(a:evidence.Advisory):any {
+                {id: a.id, severity: evidence.severityOf(a), summary: a.summary, fixedIn: string.join(a.fixedIn, ", ")}
+            })
         }
     })
     render(office, visit, "vulnerabilities", "Vulnerabilities", "admin-vulnerabilities", {hasRows: len(rows) > 0, rows: rows}, notice, error)

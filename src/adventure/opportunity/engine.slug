@@ -88,18 +88,30 @@ val candidatesOf = fn(c:evidence.Context):list<Candidate> {
         })
     } else { [] }
     val vulnerabilities = if (usable(c.vulns)) {
-        evidence.advisoriesOf(c) /> map(fn(a):Candidate {
+        // One quest per package, sized by its worst advisory: the work is one
+        // upgrade however many advisories it clears (record 2026-12-19-vulnerability-quests).
+        val worst = evidence.advisoriesOf(c) /> reduce([], fn(acc:list<Worst>, a):list<Worst> {
             val severity = evidence.severityOf(a)
-            val rule = "vulnerability.$severity"
+            match std.find(acc, fn(w) { w.package == a.package }) {
+                nil => acc :+ {package: a.package, version: a.version, severity: severity}
+                w => if (evidence.severityRank(severity) > evidence.severityRank(w.severity)) {
+                    acc /> map(fn(x:Worst):Worst { if (x.package == a.package) { x + {severity: severity} } else { x } })
+                } else { acc }
+            }
+        })
+        worst /> map(fn(w:Worst):Candidate {
+            val rule = "vulnerability.${w.severity}"
             {
-                key: "${c.projectId}:vulnerability:${a.id}@${a.package}", category: "vulnerability",
-                subject: a.package, size: severity, rule: rule, baseXp: rewardFor(c.policy, rule),
-                current: a.version, target: "unaffected"
+                key: "${c.projectId}:vulnerability@${w.package}", category: "vulnerability",
+                subject: w.package, size: w.severity, rule: rule, baseXp: rewardFor(c.policy, rule),
+                current: w.version, target: "unaffected"
             }
         })
     } else { [] }
     dependency + jvm + findings + vulnerabilities
 }
+
+type Worst = {package: str, version: str, severity: str}
 
 type Verdict = {action: str, reason: str|nil}
 
@@ -240,8 +252,7 @@ export val reconcile = fn(db:sqlite.Database, projectId:str, origin:str, now:num
                 else {
                     // A vulnerability quest follows its advisory's severity upwards only: a
                     // later, lower rating never cuts the reward of a quest in progress.
-                    val severityRank = fn(s:str):num { if (s == "critical") { 4 } else if (s == "high") { 3 } else if (s == "moderate") { 2 } else { 1 } }
-                    val held:Candidate = if (cand.category == "vulnerability" && severityRank(q.size) > severityRank(cand.size)) {
+                    val held:Candidate = if (cand.category == "vulnerability" && evidence.severityRank(q.size) > evidence.severityRank(cand.size)) {
                         cand + {size: q.size, rule: q.rule, baseXp: rewardFor(policy, q.rule)}
                     } else { cand }
                     val price = priced(held)

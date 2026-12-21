@@ -100,6 +100,11 @@ export val advisoriesOf = fn(c:Context):list<Advisory> {
  */
 export val severities:list<str> = ["low", "moderate", "high", "critical"]
 
+/**
+ * Higher is worse.
+ */
+export val severityRank = fn(s:str):num { if (s == "critical") { 4 } else if (s == "high") { 3 } else if (s == "moderate") { 2 } else { 1 } }
+
 export val severityOf = fn(a:Advisory):str {
     val s = string.lower(a.severity)
     if (s == "medium") { "moderate" } else if (contains(severities, s)) { s } else { "moderate" }

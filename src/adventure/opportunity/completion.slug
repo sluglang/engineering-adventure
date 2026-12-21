@@ -146,10 +146,9 @@ val findingCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.C
  * so an advisory that merely disappeared is never rewarded.
  */
 val vulnerabilityCondition = fn(db:sqlite.Database, q:engine.Opportunity, c:evidence.Context):Assessment {
+    // Resolved means no advisory is left for the package, not just the one that sized the quest.
     val absent = fn(o:observation.Observation):bool {
-        // Later generations of a quest carry a "#n" suffix on the same key.
-        val base = string.split(q.key, "#")[0]
-        find(evidence.advisoriesIn(o), fn(a) { "${q.projectId}:vulnerability:${a.id}@${a.package}" == base }) == nil
+        find(evidence.advisoriesIn(o), fn(a) { a.package == q.subject }) == nil
     }
     val moved = fn(o:observation.Observation):bool {
         match find(evidence.assessedIn(o), fn(x) { x.name == q.subject }) {

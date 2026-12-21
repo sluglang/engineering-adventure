@@ -160,7 +160,7 @@ export val person = fn(ctx:Ctx, id:str):str|nil {
 val questTitle = fn(q:engine.Opportunity):str {
     if (q.category == "dependency_upgrade") { "Upgrade ${q.subject} to ${q.target}" }
     else if (q.category == "jvm_migration") { "Migrate to Java ${q.target}" }
-    else if (q.category == "vulnerability") { "Resolve a ${q.size} vulnerability in ${q.subject}" }
+    else if (q.category == "vulnerability") { "Resolve the vulnerabilities in ${q.subject} (worst: ${q.size})" }
     else { "Resolve ${q.size} finding ${q.subject}" }
 }
 
@@ -592,7 +592,7 @@ val conditionLabel = fn(q:engine.Opportunity, name:str):str {
 val whyText = fn(q:engine.Opportunity):str {
     if (q.category == "dependency_upgrade") { "${q.subject} is below the approved version. Upgrading it to ${q.target} brings the project back in line with the approved technology targets." }
     else if (q.category == "jvm_migration") { "The build, the compile target and the runtime should all reach Java ${q.target}, the approved long-term support release." }
-    else if (q.category == "vulnerability") { "${q.subject} is affected by a ${q.size}-severity security vulnerability. Moving to a version that is not affected, or removing the package, resolves it; a disappearing advisory is not a fix." }
+    else if (q.category == "vulnerability") { "${q.subject} is affected by security vulnerabilities, the worst of ${q.size} severity. Moving to a version that none of them affects, or removing the package, resolves the quest; a disappearing advisory is not a fix." }
     else { "Static analysis reports an open ${q.size} finding (${q.subject}). Fixing it removes the finding; suppressing it is not a fix." }
 }
 
