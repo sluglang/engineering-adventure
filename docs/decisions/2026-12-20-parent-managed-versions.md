@@ -1,6 +1,6 @@
 # Parent-managed dependency versions
 
-Status: Proposed
+Status: Accepted
 
 ## Context
 
@@ -75,3 +75,9 @@ collection.
    others that Spring Boot manages through BOMs)? It costs about 50 cached
    fetches the first time per Spring Boot release.
 3. Resolve only direct dependencies, as proposed, not the transitive tree?
+
+## Answers to the questions (user, 2026-12-20)
+
+1. Maven Central as the default repository, configurable: agreed.
+2. Imported BOMs are included: agreed.
+3. Direct dependencies only, not the transitive tree: agreed.
