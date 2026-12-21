@@ -58,6 +58,16 @@ export val lockfilesWeCannotReadAreRefusedWithAReason = fn() {
     test.assertEqual(said("{\"packages\":"), "package-lock.json is not valid JSON")
 }
 
+@test
+export val aDeclaredPackageAtTwoVersionsIsOneDependencyAtItsLowestVersion = fn() {
+    val text = "{\"lockfileVersion\":3,\"packages\":{\"\":{\"workspaces\":[\"packages/*\"],\"dependencies\":{\"lodash\":\"4\"}},
+      \"packages/web\":{\"dependencies\":{\"lodash\":\"4\"}},
+      \"node_modules/lodash\":{\"version\":\"4.17.21\"}, \"packages/web/node_modules/lodash\":{\"version\":\"4.17.4\"}}}"
+    val a = npm.analyse(text)
+    test.assertEqual(a.dependencies /> map(label), ["lodash@4.17.4"])
+    test.assertEqual(a.transitive /> map(label), ["lodash@4.17.21"])
+}
+
 val fresh = fn() {
     val d = db.open(":memory:")
     db.migrate(d)

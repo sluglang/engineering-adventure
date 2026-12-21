@@ -148,3 +148,14 @@ on the engineering pages, never on the TV view.
   The "due" check looks at both.
 - A source is probed for `pom.xml` and then `package-lock.json`; a plain 404 on
   either is "absent", not a failure. A 403 or 429 on either stops the read.
+- **Quest keys are unchanged.** The record said the key gains the ecosystem for
+  npm. It does not need to: Maven names always contain `:` and npm names never
+  do, so the two cannot collide, and the policy tables share one map for the same
+  reason.
+- **One declared entry per package.** A declared package present at several
+  versions (a workspace member with its own copy) is one dependency at its lowest
+  version; the other copies are listed as transitive, so a version quest stays
+  open until every copy is upgraded and quest keys cannot repeat.
+- **The sources page and Java.** An npm-only project has no Java level, so its
+  Java aspect shows as unknown; the Game Master can declare it not applicable in
+  the Office, the existing mechanism.

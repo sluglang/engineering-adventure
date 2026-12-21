@@ -270,6 +270,18 @@ it directly (it is only a transitive dependency of `slug-net-fetch`). A `method`
 and `body` (and `headers`) option on `fetch` would unblock this, and items 27 and
 the User-Agent gap with it.
 
+### 30. A request header is visible in the process list, so a token can be seen by other users
+
+`slug.net.fetch` passes `headers` to `curl` on its command line (the README says
+so: "a header value is, while `curl` runs, so a token in `headers` is visible to
+other users of the machine"). A body goes through standard input, but a header
+cannot. The collectors send a GitHub read token as `Authorization: Bearer ...`,
+so on a shared machine another user could see it with `ps` for the length of each
+request. We did not work around it (the rules say to report, not to substitute);
+`docs/deployment.md` tells operators to run the app where other users cannot list
+its processes. A way to give `curl` its headers from standard input or a private
+config file (`curl -K -`), or a `secretHeaders` option, would close this.
+
 ## Smaller observations
 
 - **Rows come back as maps, so column names are strings in the cast types**

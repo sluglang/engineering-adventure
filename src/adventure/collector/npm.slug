@@ -1,5 +1,6 @@
 val json = import("slug.fmt.json")
 val string = import("slug.string")
+val version = import("adventure.policy.version")
 val {map, filter, reduce, contains} = import("slug.std")
 
 /**
@@ -99,9 +100,21 @@ export val analyse = fn(text:str):Analysis {
         }
     })
     val listed = all.order /> map(fn(k:str):Package { all.byKey[k] as Package })
+    // A declared package present at several versions (a workspace member with its own copy) is one
+    // dependency, at its lowest version, so a version quest stays open until every copy is upgraded.
+    // The other copies stay listed as transitive, for advisories.
+    val lowest = listed /> filter(fn(p:Package):bool { p.direct }) /> reduce({}, fn(acc:map<str, Package>, p:Package):map<str, Package> {
+        match acc[p.name] {
+            nil => acc + {[p.name]: p}
+            q => if (version.isBelow(p.version, q.version)) { acc + {[p.name]: p} } else { acc }
+        }
+    })
+    val demoted = listed /> map(fn(p:Package):Package {
+        if (p.direct && lowest[p.name] != nil && (lowest[p.name] as Package).version != p.version) { p + {direct: false} } else { p }
+    })
     {
-        dependencies: listed /> filter(fn(p:Package):bool { p.direct }),
-        transitive: listed /> filter(fn(p:Package):bool { !p.direct }),
+        dependencies: demoted /> filter(fn(p:Package):bool { p.direct }),
+        transitive: demoted /> filter(fn(p:Package):bool { !p.direct }),
         packages: len(listed)
     }
 }

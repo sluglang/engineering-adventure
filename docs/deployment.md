@@ -124,6 +124,22 @@ Because the files are kept for conditional requests and the observations are
 stored, **the database holds your private repositories' dependency lists**: protect
 and back it up like the repositories themselves. Advisory queries carry package
 names and versions only, no repository name or file content.
+
+The token travels to `curl` as a header argument, so while a request runs it is
+visible in the process list to other users of the same machine (a limit of
+`slug.net.fetch`, item 30 in `docs/Slug developer experience.md`). Run the
+application on a host, or in a container, where other users cannot list its
+processes, and give the token only the "Contents: read" permission on the
+repositories to be read. A fine-grained token may need approval by an owner of
+your GitHub organization before it can read the organization's repositories.
+
+**Growth.** Each collection stores the project's package list in the inventory
+and again, as `assessed`, in the vulnerability observation. A project with
+about 350 packages (measured on the TypeScript compiler: 32 KB and 23 KB) adds
+about 55 KB per collection; at the default 60 minute interval that is about 1.3 MB a
+day per such project. Maven projects are far smaller
+(a few dozen packages). Observations are append-only, so the database grows
+steadily; pruning old ones is not built and would be its own decision.
 A project with several sources is read as one inventory (the union; the first
 source wins for an artifact both name). An HTTP 403 or 429 stops the read and the
 next attempt waits for the interval. A collection already running when the server
