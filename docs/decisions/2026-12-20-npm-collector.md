@@ -1,0 +1,83 @@
+# Decision record (proposed): npm projects
+
+Status: Proposed (2026-12-20). Waiting for answers to the questions at the end.
+
+## Context
+
+The collectors read only Maven projects. The organisation's projects are npm
+projects, so none of them can be tracked. Everything after the collector is
+already generic: observations, quests, completion, XP, advisories (OSV covers
+npm with the same query shape, `ecosystem: "npm"`). What is Maven-specific is
+the reading (POMs), the package naming (`group:artifact`), the policy targets
+(`[dependencies."g:a"]`), the `jvm_version` kind and the hard-coded OSV ecosystem.
+
+An npm project declares ranges in `package.json` (`^4.17.0`), which are not
+versions. The versions that are actually used are in `package-lock.json`, which
+also lists every transitive package. Advisories are mostly in transitive
+packages, so the lockfile is where most of the value is.
+
+## Decision
+
+1. **A new reader, `collector/npm.slug`**, reads `package.json` and
+   `package-lock.json` (lockfile version 2 or 3, the `packages` map) from the
+   same public GitHub sources, through the same polite reader (conditional
+   requests, back-off, pause, size limit, stop on 403/429). A source with a
+   `package-lock.json` at its path is read as npm; one with a `pom.xml` as
+   Maven; a source may hold both and both are recorded.
+2. **Versions come only from the lockfile.** Without a lockfile, the packages in
+   `package.json` are listed as `unresolved` (ranges are never guessed into
+   versions) and the inventory is complete but gives no quests; the Office page
+   says "no lockfile". A package whose version is unknown never completes or
+   withdraws a quest, as for Maven.
+3. **The inventory records the ecosystem.** Each dependency carries
+   `ecosystem` (`Maven` default, `npm`) and `direct` (listed in the root
+   `package.json`). Observation kind stays `dependency_inventory`, so the
+   engine, state and completion are unchanged. The collector name is
+   `github-npm`. Dev dependencies are included and flagged `dev`.
+4. **Quests.** Version-target quests (`dependency` category) apply to
+   **direct** packages that the policy lists. Vulnerability quests apply to
+   **every** package in the lockfile, direct or transitive, one per package as
+   today; a transitive one says it is transitive. OSV queries use the
+   dependency's ecosystem instead of the fixed `Maven`.
+5. **Policy.** Targets for npm packages are `[npm."name"]` with `target`, beside
+   the Maven `[dependencies."g:a"]`. Scoped names are written in quotes
+   (`[npm."@angular/core"]`). Nothing is targeted unless the policy lists it.
+6. **No Node runtime quest in this slice.** `engines.node` is a range, so it is
+   not recorded as a version; a runtime-level quest can follow once there is an
+   exact source (`.nvmrc`, `.node-version`).
+7. **Limits.** One lockfile per source; its size is capped by the existing
+   fetch size limit (large lockfiles are read up to `collectors.max_lockfile_bytes`,
+   default 8 MiB, and a larger file leaves the inventory failed with that
+   reason). OSV batches stay at the current chunk size.
+
+## Consequences
+
+- The quest, evidence and page code change little: package names are shown as
+  they are, and `ecosystem` is added to evidence so the same name in two
+  ecosystems stays distinct (the quest key `<project>:<kind>@<package>` gains
+  the ecosystem only for npm, so existing Maven keys do not change).
+- Lockfiles with thousands of packages make OSV queries and advisory details
+  larger; the advisory cache and the existing chunking absorb that.
+- Yarn and pnpm lockfiles are not read. Private registries and private
+  repositories are not covered (that is a separate decision about tokens).
+
+## Migration
+
+No schema change expected. `dependency_inventory` payloads gain `ecosystem`,
+`direct` and `dev` fields; old payloads without them are read as Maven, direct.
+
+## Questions
+
+1. **Transitive packages in vulnerability quests** (recommended: yes). The
+   alternative is direct packages only, which hides most npm advisories but
+   makes every quest fixable by editing `package.json`. A transitive quest may
+   need an `overrides` entry or a parent bump to fix.
+2. **Dev dependencies** (recommended: include). Build-tool advisories are real
+   for an internal tool; the alternative is runtime dependencies only.
+3. **Lockfile only** (recommended). Do you use only `package-lock.json`, or do
+   some projects use yarn or pnpm? If so, which first?
+4. **Node runtime level** (recommended: leave for later, per item 6), or do you
+   want an `.nvmrc`/`engines` based quest now?
+5. **Are your repositories on public GitHub?** If they are private or on
+   GitHub Enterprise, this reader cannot see them until the token decision is
+   made, and that may matter more than the parser.
