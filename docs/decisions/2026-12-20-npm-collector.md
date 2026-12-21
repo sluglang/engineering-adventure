@@ -1,6 +1,6 @@
-# Decision record (proposed): npm projects
+# Decision record: npm projects
 
-Status: Proposed (2026-12-20). Questions 1-4 answered; the repository access section below is waiting for answers.
+Status: Accepted (2026-12-20)
 
 ## Context
 
@@ -91,7 +91,7 @@ packages) are taken as agreed unless corrected.
 5. The repositories are private, on GitHub (the Team plan, so github.com).
    This is a new decision, below.
 
-## Private repositories (proposed)
+## Private repositories
 
 Reading private repositories needs a credential, which the earlier record said
 would be environment-only. Proposed:
@@ -121,3 +121,6 @@ A. Is a fine-grained token acceptable at your company, or does it need to be a
    token first; an App can replace it later without changing the rest.
 B. Private-repository dependency data will appear on the engineering pages
    (and, as agreed, never on the TV view). Is that acceptable?
+
+A. A fine-grained token is acceptable. B. Yes: private dependency data appears
+on the engineering pages, never on the TV view.
