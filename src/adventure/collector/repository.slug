@@ -41,12 +41,20 @@ export type Answer = {ok: bool, body: str, error: str, status: num}
 
 export type Net = {fetch: fn(str):Answer, pauseMs: num}
 
+/**
+ * `failed` are transient problems (timeouts, 5xx, the fetch budget): the
+ * inventory is partial until a later run clears them. `unavailable` are
+ * permanent ones (not published, no access, unusable coordinates, depth
+ * limits): their dependencies stay unresolved and the inventory stays complete,
+ * since nothing a retry does would change them. The notes are kept for the Office.
+ */
 export type Inheritance = {
-    inherited: maven.Inherited, failed: list<str>, fetched: num, blocked: bool
+    inherited: maven.Inherited, failed: list<str>, unavailable: list<str>, fetched: num, blocked: bool
 }
 
 type Walk = {
-    chain: list<pom.Pom>, boms: list<pom.Pom>, failed: list<str>, fetched: num, blocked: bool, seen: list<str>
+    chain: list<pom.Pom>, boms: list<pom.Pom>, failed: list<str>, unavailable: list<str>,
+    fetched: num, blocked: bool, seen: list<str>
 }
 
 type Row = {body: str}
@@ -80,7 +88,7 @@ type Got = {walk: Walk, found: pom.Pom|nil}
  */
 val obtain = fn(db:sqlite.Database, w:Walk, known:list<pom.Pom>, g:str, a:str, v:str, now:num, reader:Net, budget:num):Got {
     if (w.blocked) { return {walk: w, found: nil} }
-    if (!safe(g) || !safe(a) || !safe(v)) { return {walk: w + {failed: w.failed :+ "$g:$a:$v is not a usable coordinate"}, found: nil} }
+    if (!safe(g) || !safe(a) || !safe(v)) { return {walk: w + {unavailable: w.unavailable :+ "$g:$a:$v is not a usable coordinate"}, found: nil} }
     // A SNAPSHOT changes under the same coordinates, so it is never resolved (the dependency stays unresolved).
     if (isSnapshot(v)) { return {walk: w, found: nil} }
     val local = filter(known, fn(p:pom.Pom):bool { p.artifactId == a && (p.groupId ?? "") == g && (p.version ?? "") == v })
@@ -92,8 +100,11 @@ val obtain = fn(db:sqlite.Database, w:Walk, known:list<pom.Pom>, g:str, a:str, v
             val got = reader.fetch(urlFor(repositoryUrl(), g, a, v))
             val spent = w + {fetched: w.fetched + 1}
             if (!got.ok) {
-                val slow = got.status == 403 || got.status == 429
-                return {walk: spent + {failed: spent.failed :+ "$g:$a:$v: ${got.error}", blocked: slow}, found: nil}
+                // 429 is the host asking us to slow down. 401, 403 and 404 do not change on retry
+                // (unpublished, or a repository that wants credentials): unresolved, not partial.
+                val permanent = got.status == 401 || got.status == 403 || got.status == 404
+                if (permanent) { return {walk: spent + {unavailable: spent.unavailable :+ "$g:$a:$v: ${got.error}"}, found: nil} }
+                return {walk: spent + {failed: spent.failed :+ "$g:$a:$v: ${got.error}", blocked: got.status == 429}, found: nil}
             }
             sqlite.exec(db, "INSERT OR IGNORE INTO maven_pom (group_id, artifact_id, version, body, fetched_at) VALUES (?, ?, ?, ?, ?)", g, a, v, got.body, now)
             {walk: spent, found: pom.parse(got.body)}
@@ -110,9 +121,9 @@ val followParents = fn(db:sqlite.Database, w0:Walk, known:list<pom.Pom>, start:p
         match cur.parent {
             nil => w
             parent => {
-                if (depth >= chainDepth) { return w + {failed: w.failed :+ "the parent chain is deeper than $chainDepth"} }
+                if (depth >= chainDepth) { return w + {unavailable: w.unavailable :+ "the parent chain is deeper than $chainDepth"} }
                 val version = pom.expand(parent.version, props)
-                if (version == nil) { return w + {failed: w.failed :+ "${parent.artifactId}: the parent version is not resolvable"} }
+                if (version == nil) { return w + {unavailable: w.unavailable :+ "${parent.artifactId}: the parent version is not resolvable"} }
                 val got = obtain(db, w, known, parent.groupId, parent.artifactId, version as str, now, reader, budget)
                 match got.found {
                     nil => got.walk
@@ -128,12 +139,12 @@ val followParents = fn(db:sqlite.Database, w0:Walk, known:list<pom.Pom>, start:p
  * The BOMs a POM imports, each followed by the BOMs it imports, in order.
  */
 val importsOf = fn(db:sqlite.Database, w0:Walk, known:list<pom.Pom>, from:pom.Pom, props:map<str, str>, depth:num, now:num, reader:Net, budget:num):Walk {
-    if (depth >= importDepth) { return w0 + {failed: w0.failed :+ "BOM imports are deeper than $importDepth"} }
+    if (depth >= importDepth) { return w0 + {unavailable: w0.unavailable :+ "BOM imports are deeper than $importDepth"} }
     val imports = from.managed /> filter(fn(d:pom.Dependency):bool { d.scope == "import" && d.kind == "pom" })
     imports /> reduce(w0, fn(w:Walk, d:pom.Dependency):Walk {
         val g = pom.expand(d.groupId, props)
         val v = match d.version { nil => nil; x => pom.expand(x, props) }
-        if (g == nil || v == nil) { return w + {failed: w.failed :+ "${d.artifactId}: the BOM coordinates are not resolvable"} }
+        if (g == nil || v == nil) { return w + {unavailable: w.unavailable :+ "${d.artifactId}: the BOM coordinates are not resolvable"} }
         val key = "${g as str}:${d.artifactId}:${v as str}"
         if (contains(w.seen, key)) { return w }
         val got = obtain(db, w + {seen: w.seen :+ key}, known, g as str, d.artifactId, v as str, now, reader, budget)
@@ -153,7 +164,7 @@ val importsOf = fn(db:sqlite.Database, w0:Walk, known:list<pom.Pom>, from:pom.Po
  * kept beside its modules). `budget` is how many network fetches may be made.
  */
 export val inherit = fn(db:sqlite.Database, root:pom.Pom, known:list<pom.Pom>, now:num, reader:Net, budget:num):Inheritance {
-    val start:Walk = {chain: [], boms: [], failed: [], fetched: 0, blocked: false, seen: []}
+    val start:Walk = {chain: [], boms: [], failed: [], unavailable: [], fetched: 0, blocked: false, seen: []}
     val props = root.properties
     val parents = followParents(db, start, known, root, props, now, reader, budget)
     // Properties for resolving BOM coordinates: the project's own win over the parents'.
@@ -163,5 +174,5 @@ export val inherit = fn(db:sqlite.Database, root:pom.Pom, known:list<pom.Pom>, n
     val done = sources /> reduce(parents, fn(w:Walk, p:pom.Pom):Walk {
         importsOf(db, w, known, p, context + {"project.version": p.version ?? (match p.parent { nil => ""; q => q.version })}, 0, now, reader, budget)
     })
-    {inherited: {chain: done.chain, boms: done.boms}, failed: done.failed, fetched: done.fetched, blocked: done.blocked}
+    {inherited: {chain: done.chain, boms: done.boms}, failed: done.failed, unavailable: done.unavailable, fetched: done.fetched, blocked: done.blocked}
 }

@@ -96,3 +96,26 @@ collection.
   `relativePath`) is not implemented; only POMs read downward from a source root
   are matched before the repository is tried. A parent that is not published
   leaves its dependencies unresolved. Struts shows the effect (26 unresolved).
+
+## Follow-up: permanent repository failures do not hold a project back (2026-12-20)
+
+This amends decision item 6 (user, agreed). Item 6 made any failed fetch make
+the inventory partial. A failure that retrying cannot clear (an internal parent
+that is not published, a repository answering 401 or 403 because it wants
+credentials) would keep a project partial for good, which withholds its advisory
+checks and leaves its dependency quests unverifiable: worse than before this
+slice, and the usual case at an organisation with its own Nexus.
+
+New rule:
+
+- **Transient** failures make the inventory partial until a later run clears
+  them: timeouts and other fetch errors, HTTP 5xx, the per-run fetch budget.
+  HTTP 429 also stops the reads (the host asked us to slow down), as before.
+- **Permanent** ones (HTTP 401, 403, 404, an unusable coordinate or unresolvable
+  parent or BOM version, the chain and import depth limits) leave those
+  dependencies unresolved and the inventory complete. They are listed in the
+  inventory's `unavailable` notes so the Office can show why.
+- This is safe because an unresolved package can neither complete nor withdraw
+  a quest (see the implementation notes above), and release POMs are kept.
+- Raw file reads from GitHub keep treating 403 and 429 as "slow down"; the
+  change is only for the Maven repository.

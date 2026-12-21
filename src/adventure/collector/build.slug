@@ -42,7 +42,7 @@ export val refusePost = fn(url:str, body:str):Fetched { {ok: false, body: "", er
 
 export type Report = {projectId: str, files: num, dependencies: num, unresolved: num, jvm: str|nil, failure: str|nil}
 
-type Inheriting = {parts: list<maven.Analysis>, failed: list<str>, spent: num, blocked: bool}
+type Inheriting = {parts: list<maven.Analysis>, failed: list<str>, unavailable: list<str>, spent: num, blocked: bool}
 
 val collectorName = "github-maven"
 
@@ -114,13 +114,13 @@ export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<s
     // Versions a project leaves to its parent or a BOM come from the repository, within a fetch budget.
     val net:repository.Net = {fetch: fetch, pauseMs: pauseMs}
     val everyKnown = usable /> reduce([], fn(acc:list<pom.Pom>, r:Reading):list<pom.Pom> { acc + r.poms })
-    val start:Inheriting = {parts: [], failed: [], spent: 0, blocked: false}
+    val start:Inheriting = {parts: [], failed: [], unavailable: [], spent: 0, blocked: false}
     val inheriting = usable /> reduce(start, fn(acc:Inheriting, r:Reading):Inheriting {
-        val got = if (acc.blocked) { {inherited: maven.noInheritance, failed: [], fetched: 0, blocked: true} }
+        val got = if (acc.blocked) { {inherited: maven.noInheritance, failed: [], unavailable: [], fetched: 0, blocked: true} }
                   else { repository.inherit(db, r.poms[0], everyKnown, now, net, repository.maxFetches() - acc.spent) }
         {
             parts: acc.parts :+ maven.analyse(r.poms[0], r.poms[1:len(r.poms)], got.inherited),
-            failed: acc.failed + got.failed, spent: acc.spent + got.fetched, blocked: acc.blocked || got.blocked
+            failed: acc.failed + got.failed, unavailable: acc.unavailable + got.unavailable, spent: acc.spent + got.fetched, blocked: acc.blocked || got.blocked
         }
     })
     if (inheriting.blocked) {
@@ -137,7 +137,7 @@ export val collectProject = fn(db:sqlite.Database, projectId:str, sources:list<s
     val finishedAt = now + 1
     val inventory:map<str, json.Json> = {
         dependencies: analysis.dependencies as json.Json, unresolved: analysis.unresolved as json.Json,
-        files: analysis.files, partial: partial as json.Json
+        files: analysis.files, partial: partial as json.Json, unavailable: inheriting.unavailable as json.Json
     }
     observation.ingest(db, {
         projectId: projectId, collector: collectorName, kind: "dependency_inventory", origin: "real",

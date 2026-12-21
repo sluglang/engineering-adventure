@@ -225,8 +225,9 @@ export val modulesAreReadWithinTheLimitAndAMissingOneMakesTheInventoryPartial = 
     test.assertEqual(report.files, 2)
     val inventory = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
     test.assertEqual(inventory.complete, false)
-    // The missing module, and the imported BOM the repository does not have.
-    test.assertEqual(len(inventory.payload.partial as list<str>), 2)
+    // Only the missing module; the imported BOM the repository does not have is permanent, so just unresolved.
+    test.assertEqual(len(inventory.payload.partial as list<str>), 1)
+    test.assertEqual(len(inventory.payload.unavailable as list<str>), 1)
 }
 
 @test
@@ -477,15 +478,45 @@ export val releasePomsAreKeptSoTheRepositoryIsReadOnce = fn() {
 }
 
 @test
-export val aParentThatCannotBeHadLeavesItsDependenciesUnresolvedAndTheInventoryPartial = fn() {
+export val aParentThatDoesNotExistLeavesItsDependenciesUnresolvedButTheInventoryComplete = fn() {
     val d = fresh()
     defer { sqlite.close(d) }
     val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
     val report = build.collect(d, s, 1000, serving({[base + "pom.xml"]: childPom}), 0)
-    test.assertEqual(report.dependencies, 0)
+    test.assertEqual([report.dependencies, report.unresolved], [0, 3])
     val o = observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation
-    test.assertEqual(o.complete, false)
-    test.assertEqual(len(o.payload.partial as list<str>), 1)
+    // Retrying a 404 changes nothing, so it must not hold the project back from advisory checks.
+    test.assertEqual(o.complete, true)
+    test.assertEqual(len(o.payload.unavailable as list<str>), 1)
+}
+
+@test
+export val aRepositoryThatWantsCredentialsIsTreatedLikeAMissingParent = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val fetch = fn(url:str):build.Fetched {
+        if (url == base + "pom.xml") { {ok: true, body: childPom, error: "", status: 200} }
+        else { {ok: false, body: "", error: "HTTP 403", status: 403} }
+    }
+    build.collect(d, s, 1000, fetch, 0)
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).complete, true)
+    test.assertEqual((sqlite.query(d, "SELECT COUNT(*) AS n FROM collection_run WHERE outcome = 'failed' AND kind = 'dependency_inventory'") as list<{n: num}>)[0].n, 0)
+}
+
+@test
+export val aTransientRepositoryFailureMakesTheInventoryPartialUntilItClears = fn() {
+    val d = fresh()
+    defer { sqlite.close(d) }
+    val s = source.add(d, "petclinic", "org/repo", "main", "", 1)
+    val down = fn(url:str):build.Fetched {
+        if (url == base + "pom.xml") { {ok: true, body: childPom, error: "", status: 200} }
+        else { {ok: false, body: "", error: "HTTP 503", status: 503} }
+    }
+    build.collect(d, s, 1000, down, 0)
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).complete, false)
+    build.collect(d, s, 2000, serving({[base + "pom.xml"]: childPom, [parentUrl]: parentPom}), 0)
+    test.assertEqual((observation.latest(d, "petclinic", "dependency_inventory", "real") as observation.Observation).complete, true)
 }
 
 @test

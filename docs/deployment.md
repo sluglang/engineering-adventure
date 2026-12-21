@@ -101,8 +101,10 @@ from a Maven repository (`collectors.maven_repository`, Maven Central by default
 set your own Nexus or Artifactory here), by coordinates, once each: release POMs
 are kept in the database. A first run for a Spring Boot project is about 50
 fetches (about a minute); later runs fetch none. `collectors.max_poms` (80) caps
-fetches per project per run. Anything unobtainable stays unresolved and makes the
-inventory partial.
+fetches per project per run. Anything the repository does not have (404), or will not give without
+credentials (401/403), stays unresolved and the inventory stays complete; only
+transient failures (timeouts, 5xx, the fetch budget) make it partial until a later
+run succeeds. Authenticated repositories are not supported yet.
 A project with several sources is read as one inventory (the union; the first
 source wins for an artifact both name). An HTTP 403 or 429 stops the read and the
 next attempt waits for the interval. A collection already running when the server
