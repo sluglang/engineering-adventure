@@ -52,7 +52,7 @@ failures before changing the environment.
     (available, unverifiable, withdrawn; completion is the next slice), Potential
     XP per project, guild and organisation.
   - Vulnerability quests (record `2026-12-19-vulnerability-quests.md`): category
-    `vulnerability`, one quest per project, advisory and package. Observation kind
+    `vulnerability`, one quest per project and package, sized by its worst advisory (record follow-up). Observation kind
     `vulnerability` `{assessed: [{name, version}], advisories: [{id, package,
     version, severity, fixedIn, summary}]}` lists the advisories affecting the
     inventory it was derived from. A quest completes only when the advisory is gone
