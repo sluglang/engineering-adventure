@@ -1,5 +1,5 @@
 val string = import("slug.string")
-val {map, filter, reduce, contains} = import("slug.std")
+val {map, filter, reduce, contains, range} = import("slug.std")
 
 /**
  * A reader for the parts of a Maven `pom.xml` the collectors need: the
@@ -44,17 +44,8 @@ val nameOf = fn(tag:str):str {
     string.split(string.split(string.split(string.split(string.trim(tag), " ")[0], "\n")[0], "\t")[0], "\r")[0]
 }
 
-val startsWith = fn(text:str, prefix:str):bool { len(text) >= len(prefix) && text[0:len(prefix)] == prefix }
-
-val endsWith = fn(text:str, suffix:str):bool { len(text) >= len(suffix) && text[len(text) - len(suffix):len(text)] == suffix }
-
 val pathIs = fn(path:list<str>, expected:list<str>):bool {
     len(path) == len(expected) && len(filter(range(len(path)), fn(i:num):bool { path[i] != expected[i] })) == 0
-}
-
-val range = fn(n:num):list<num> {
-    val go = fn(i:num, acc:list<num>):list<num> { if (i >= n) { acc } else { recur(i + 1, acc :+ i) } }
-    go(0, [])
 }
 
 val dependencyRoots:list<list<str>> = [
@@ -120,9 +111,9 @@ val step = fn(s:Scan, piece:str):Scan {
     if (len(cut) < 2) { return s }
     val tag = cut[0]
     val rest = string.trim(string.join(cut[1:len(cut)], ">"))
-    if (startsWith(tag, "?") || startsWith(tag, "!")) { s }
-    else if (startsWith(tag, "/")) { closed(s, nameOf(string.trim(tag)[1:len(string.trim(tag))])) }
-    else if (endsWith(string.trim(tag), "/")) { s }
+    if (string.startsWith(tag, "?") || string.startsWith(tag, "!")) { s }
+    else if (string.startsWith(tag, "/")) { closed(s, nameOf(string.trim(tag)[1:len(string.trim(tag))])) }
+    else if (string.endsWith(string.trim(tag), "/")) { s }
     else { opened(s, nameOf(tag), rest) }
 }
 

@@ -28,12 +28,13 @@ val decode = fn(bytes:bytes):build.Fetched {
     {ok: true, body: string.fromBytes(bytes), error: "", status: 200}
 }
 
-val failure = fn(error:any):build.Fetched {
-    val text = "$error"
-    val msg = if (len(string.split(text, "TimedOut")) > 1) { "timed out" }
-              else if (len(string.split(text, "NoCurl")) > 1) { "curl is not installed" }
-              else if (len(string.split(text, "TooLarge")) > 1) { "the file is larger than the limit" }
-              else { "the request failed" }
+val failure = fn(error:fetch.FetchError):build.Fetched {
+    val msg = match error {
+        fetch.FetchError.TimedOut => "timed out"
+        fetch.FetchError.NoCurl => "curl is not installed"
+        _: fetch.FetchError.TooLarge => "the file is larger than the limit"
+        _ => "the request failed"
+    }
     {ok: false, body: "", error: msg, status: 0}
 }
 

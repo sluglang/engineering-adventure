@@ -100,7 +100,7 @@ val expandedGroup = fn(group:str, properties:map<str, str>):str { pom.expand(gro
 val nameOf = fn(group:str, artifact:str):str { "$group:$artifact" }
 
 val usable = fn(version:str):bool {
-    len(version) > 0 && !contains(["[", "(", ","], version[0:1]) && len(string.split(version, ",")) == 1
+    len(version) > 0 && !contains(["[", "(", ","], version[0:1]) && !string.contains(version, ",")
         && version != "LATEST" && version != "RELEASE"
 }
 

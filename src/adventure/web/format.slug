@@ -1,6 +1,7 @@
 val string = import("slug.string")
 val bytes = import("slug.bytes")
 val {div} = import("slug.math")
+val calendar = import("slug.time.calendar")
 val {map, range} = import("slug.std")
 
 /**
@@ -14,20 +15,8 @@ val zeroPad = fn(n:num):str { if (n < 10) { "0$n" } else { "$n" } }
  * "2026-12-16 09:30 UTC" for non-negative epoch milliseconds.
  */
 export val date = fn(ms:num):str {
-    val days = div(ms, 86400000)
-    val secs = div(ms - days * 86400000, 1000)
-    val hour = div(secs, 3600)
-    val minute = div(secs - hour * 3600, 60)
-    val z = days + 719468
-    val era = div(z, 146097)
-    val doe = z - era * 146097
-    val yoe = div(doe - div(doe, 1460) + div(doe, 36524) - div(doe, 146096), 365)
-    val doy = doe - (365 * yoe + div(yoe, 4) - div(yoe, 100))
-    val mp = div(5 * doy + 2, 153)
-    val day = doy - div(153 * mp + 2, 5) + 1
-    val month = if (mp < 10) { mp + 3 } else { mp - 9 }
-    val year = yoe + era * 400 + (if (month <= 2) { 1 } else { 0 })
-    "$year-${zeroPad(month)}-${zeroPad(day)} ${zeroPad(hour)}:${zeroPad(minute)} UTC"
+    val t = calendar.toParts(ms)
+    "${t.year}-${zeroPad(t.month)}-${zeroPad(t.day)} ${zeroPad(t.hour)}:${zeroPad(t.minute)} UTC"
 }
 
 /**
@@ -85,7 +74,7 @@ export val statusLabel = fn(status:str):str {
 
 val safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~:"
 
-val isSafe = fn(c:str):bool { len(string.split(safe, c)) > 1 }
+val isSafe = fn(c:str):bool { string.contains(safe, c) }
 
 val percent = fn(c:str):str {
     val hex = bytes.toHex(string.toBytes(c))
@@ -115,18 +104,9 @@ export val day = fn(ms:num):str { date(ms)[0:10] }
  * real date from 1970 on.
  */
 export val parseDay = fn(text:str):num|nil {
-    val parts = string.split(text, "-")
-    if (len(parts) != 3) { return nil }
-    val year = string.toInt(parts[0]) ?? 0
-    val month = string.toInt(parts[1]) ?? 0
-    val dayOfMonth = string.toInt(parts[2]) ?? 0
-    if (year < 1970 || year > 9999 || month < 1 || month > 12 || dayOfMonth < 1 || dayOfMonth > 31) { return nil }
-    val y = if (month <= 2) { year - 1 } else { year }
-    val era = div(y, 400)
-    val yoe = y - era * 400
-    val doy = div(153 * (if (month > 2) { month - 3 } else { month + 9 }) + 2, 5) + dayOfMonth - 1
-    val doe = yoe * 365 + div(yoe, 4) - div(yoe, 100) + doy
-    val ms = (era * 146097 + doe - 719468) * 86400000
-    // A day that does not exist (31 April) would roll into the next month.
-    if (date(ms)[0:10] == text) { ms } else { nil }
+    // Only the canonical zero-padded form; the calendar refuses a day that does not exist (31 April).
+    if (len(text) != 10 || text[4:5] != "-" || text[7:8] != "-") { return nil }
+    val year = string.toInt(text[0:4]) ?? 0
+    if (year < 1970) { return nil }
+    calendar.parse(text + "T00:00:00Z")
 }

@@ -451,7 +451,7 @@ export val projects = fn(ctx:Ctx, query:map<str, str>):str {
     val all = sqlite.query(ctx.db, "SELECT p.id, p.name, g.id AS guild_id, g.name AS guild_name FROM project p LEFT JOIN project_ownership w ON w.project_id = p.id AND w.to_at IS NULL LEFT JOIN guild g ON g.id = w.guild_id WHERE p.retired_at IS NULL ORDER BY p.name") as list<{id: str, name: str, guild_id: str|nil, guild_name: str|nil}>
     val matching = all /> filter(fn(r):bool {
         (guildFilter == "" || r.guild_id == guildFilter)
-            && (needle == "" || len(string.split(string.lower(r.name), needle)) > 1)
+            && (needle == "" || string.contains(string.lower(r.name), needle))
     })
     val rows = matching /> map(fn(r):any {
         val potential = engine.potentialForProject(ctx.db, r.id)

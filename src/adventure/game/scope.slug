@@ -1,3 +1,4 @@
+val string = import("slug.string")
 val {filter, contains} = import("slug.std")
 
 /**
@@ -17,10 +18,7 @@ export type Target = {
 
 val matchesSubject = fn(patterns:list<str>, subject:str):bool {
     len(patterns /> filter(fn(pattern:str):bool {
-        if (len(pattern) > 0 && pattern[len(pattern) - 1:len(pattern)] == "*") {
-            val prefix = pattern[0:len(pattern) - 1]
-            len(subject) >= len(prefix) && subject[0:len(prefix)] == prefix
-        } else { pattern == subject }
+        if (string.endsWith(pattern, "*")) { string.startsWith(subject, pattern[0:len(pattern) - 1]) } else { pattern == subject }
     })) > 0
 }
 

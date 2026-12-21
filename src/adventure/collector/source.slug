@@ -23,7 +23,7 @@ val toSource = fn(r:Row):Source {
 val safe = fn(text:str, extra:str):bool {
     len(text) > 0 && len(filter(string.chars(text), fn(c:str):bool {
         !(string.isLetter(c) || string.isDigit(c) || contains(string.chars(extra), c))
-    })) == 0 && len(string.split(text, "..")) == 1
+    })) == 0 && !string.contains(text, "..")
 }
 
 /**

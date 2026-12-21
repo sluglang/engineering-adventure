@@ -60,7 +60,7 @@ type Walk = {
 type Row = {body: str}
 
 export val urlFor = fn(base:str, group:str, artifact:str, version:str):str {
-    val trimmed = if (len(base) > 0 && base[len(base) - 1:len(base)] == "/") { base[0:len(base) - 1] } else { base }
+    val trimmed = if (string.endsWith(base, "/")) { base[0:len(base) - 1] } else { base }
     "$trimmed/${string.join(string.split(group, "."), "/")}/$artifact/$version/$artifact-$version.pom"
 }
 
@@ -69,7 +69,7 @@ val isSnapshot = fn(version:str):bool { len(version) >= 9 && version[len(version
 val safe = fn(text:str):bool {
     len(text) > 0 && len(filter(string.chars(text), fn(c:str):bool {
         !(string.isLetter(c) || string.isDigit(c) || c == "." || c == "-" || c == "_" || c == "+")
-    })) == 0 && len(string.split(text, "..")) == 1
+    })) == 0 && !string.contains(text, "..")
 }
 
 val cachedPom = fn(db:sqlite.Database, g:str, a:str, v:str):pom.Pom|nil {

@@ -54,7 +54,7 @@ val cookieFor = fn(settings:access.Settings, token:str, maxAge:num):str {
 val tokenIn = fn(request:http.Request):str {
     val header = request.headers["cookie"] ?? ""
     val pairs = string.split(header, ";") /> map(fn(p:str):str { string.trim(p) })
-    val mine = pairs /> filter(fn(p:str):bool { len(p) > len(cookieName) && p[0:len(cookieName) + 1] == "$cookieName=" })
+    val mine = pairs /> filter(fn(p:str):bool { string.startsWith(p, "$cookieName=") && len(p) > len(cookieName) + 1 })
     match mine {
         [first, ..._] => first[len(cookieName) + 1:len(first)]
         _ => ""

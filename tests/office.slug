@@ -1,7 +1,6 @@
 val test = import("slug.test")
 val sqlite = import("slug.db.sqlite")
 val str = import("slug.string")
-val bytes = import("slug.bytes")
 val http = import("slug.net.http")
 val {map} = import("slug.std")
 val db = import("adventure.persistence.db")
@@ -41,7 +40,7 @@ val send = fn(handle:http.Handler, method:str, path:str, cookie:str = "", body:s
     {status: a.status, headers: a.headers, body: text}
 }
 
-val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), str.toBytes(needle)) != nil }
+val has = fn(haystack:str, needle:str):bool { str.contains(haystack, needle) }
 
 type Entry = {handle: http.Handler, cookie: str, csrf: str}
 

@@ -7,6 +7,17 @@ Engineering Adventure (a Slug web app: HTTP server, SQLite, Mustache).
 so these notes lean towards what an agent trips over; a human will hit most
 of the same things.
 
+**Update, 2026-12-20 (slug-vm 0.11.0).** The project moved to 0.11.0: pins
+re-added with `slug remove`/`slug add`, `slug init --sync`, and the one source
+change was the function type syntax (`fn<R, P>` became `fn(P):R`, 15 places). It
+went smoothly, and the error for the old syntax named the new form. Resolved
+items are marked in their titles (11, 21, 27, 29, and 20 in part). Still open on
+0.11.0: 22 (re-checked: an inline record type as a `reduce` accumulator still
+fails to unify), and the rest were not re-tested. Cleanups made possible by the
+update: string `contains`/`startsWith`/`endsWith` replaced hand-written helpers,
+`slug.time.calendar` replaced the hand-written civil-date code, and
+`FetchError` is matched by its enum cases instead of by searching its text.
+
 Each item says what happened, why it mattered, and a suggestion. Items are
 roughly ordered by cost to us.
 
@@ -109,11 +120,13 @@ trust the guide against the 0.10.0 runtime.
 produces only `name`. Either emit `version = "0.1.0"` or have the pack error
 quote the line to add.
 
-### 11. No substring search in `slug.string`
+### 11. (Resolved in 0.11.0) No substring search in `slug.string`
 Asserting that rendered HTML contains a phrase needed `slug.bytes.find` over
 `toBytes` of both strings, because `slug.string` has `split`, `trim`, `lower` but
 no `contains`/`indexOf`/`startsWith`. Very common for tests and routing.
 **Suggestion:** add `contains`, `indexOf`, `startsWith`, `endsWith`, `replace`.
+**Resolved:** 0.11.0 has all five; the project's hand-written helpers and
+`split`-based searches were replaced by them.
 
 ### 12. A bare `fn` parameter cannot be called with a typed record
 A test helper `get(handle:fn, ...)` that called `handle({method: ...})` failed at
@@ -179,17 +192,21 @@ messages are good; the surprise is that `map<str, any>` is not accepted for a
 mixed record literal, so views need `any`. A note in the language guide on
 the idiom (bind with a type first) would save the trial and error.
 
-### 20. Missing small collection helpers
+### 20. (Partly resolved in 0.11.0) Missing small collection helpers
 No `take`, `indexOf`, `sortBy`, string `contains`, or percent-encoding helper
 in the standard modules; each took a few lines to write (`std.sort` with a
-comparator is there). Percent-encoding matters for any server that builds
+comparator is there). 0.11.0 adds string `contains`/`indexOf`, `std.range`, `std.times`
+and more; `take`, `sortBy` and percent-encoding are still missing. Percent-encoding matters for any server that builds
 links from ids, so a `slug.net.http` or `slug.url` `encode` would help.
 
-### 21. No password hashing and no date functions
+### 21. (Resolved in 0.11.0) No password hashing and no date functions
 `slug.crypto` offers SHA-256 but no password hash (bcrypt, scrypt or Argon2), so
 an application cannot safely keep user passwords and we used one shared high
 entropy key instead. `slug.time` has no calendar conversion either, so formatting
 and parsing dates meant writing the civil-date arithmetic by hand.
+**Resolved:** `slug.crypto.argon2` and `slug.time.calendar` exist in 0.11.0. The
+date arithmetic in `web/format.slug` now uses the calendar module; password
+hashing will be used when user accounts arrive.
 
 ### 22. Inline record types in a generic callback fail to unify
 `xs /> reduce(init, fn(acc:{ok: bool, last: num}, o:T):{ok: bool, last: num} {..})`

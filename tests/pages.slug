@@ -3,7 +3,6 @@ val time = import("slug.time")
 val sqlite = import("slug.db.sqlite")
 val json = import("slug.fmt.json")
 val str = import("slug.string")
-val bytes = import("slug.bytes")
 val http = import("slug.net.http")
 val db = import("adventure.persistence.db")
 val p = import("adventure.domain.portfolio")
@@ -34,7 +33,7 @@ val text = fn(answer:any|nil):str {
     }
 }
 
-val has = fn(haystack:str, needle:str):bool { bytes.find(str.toBytes(haystack), str.toBytes(needle)) != nil }
+val has = fn(haystack:str, needle:str):bool { str.contains(haystack, needle) }
 
 val status = fn(r:http.Response):num { (r as {status: num}).status }
 
