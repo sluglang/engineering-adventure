@@ -1,6 +1,6 @@
 # History backfill
 
-Status: Proposed
+Status: Withdrawn (2026-12-20). Backfill is skipped for now: without replay it feeds nothing, and replay awards XP for past work, which mainly serves a showcase. Revisit if a real need appears; this record holds the design, including the GitHub rate-limit facts.
 
 ## Context
 

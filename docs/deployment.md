@@ -134,9 +134,13 @@ own key regardless.
 
 ## Known gaps
 
-- **Live data comes only from collectors**, which currently read Maven build
-  files (dependencies and Java level). History backfill, advisories and
-  parent-managed versions are not built yet.
+- **Live data comes only from collectors**, which read Maven build files
+  (dependencies, parent- and BOM-managed versions, Java level) and OSV
+  advisories, from the present only: a project's history starts at its first
+  collection. History backfill was considered and set aside (record
+  `2026-12-20-history-backfill-withdrawn.md`). Only Maven projects on public
+  GitHub are read so far; other build systems (Gradle, npm, Python) and other
+  hosts are not built.
 - No Dockerfile yet. Building an image means installing the Slug runtime and
   its clutches in it, which the project rules require the project owner to
   approve (see `AGENTS.md`); the Compose and Caddy design is open.

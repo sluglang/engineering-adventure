@@ -124,3 +124,12 @@ record that were deferred are implemented in `collector/polite.slug`:
   `http_backoff`, so it covers every project and survives a restart.
 - The User-Agent is the `engineering-adventure-collector` the record names.
 - Still not built: history backfill (`collectors.backfill_commits`).
+
+## Follow-up: history backfill is not built (2026-12-20)
+
+The "History backfill" item above is dropped for now (user decision). Replaying
+history is the only way past observations could complete quests, and that awards
+XP for work done before the tool existed, which serves a demonstration more than
+an organisation adopting the tool. The design is kept, withdrawn, in
+`2026-12-20-history-backfill-withdrawn.md`. `collectors.backfill_commits` does not
+exist.
