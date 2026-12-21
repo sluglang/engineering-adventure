@@ -1,6 +1,6 @@
 # Decision record (proposed): npm projects
 
-Status: Proposed (2026-12-20). Waiting for answers to the questions at the end.
+Status: Proposed (2026-12-20). Questions 1-4 answered; the repository access section below is waiting for answers.
 
 ## Context
 
@@ -81,3 +81,43 @@ No schema change expected. `dependency_inventory` payloads gain `ecosystem`,
 5. **Are your repositories on public GitHub?** If they are private or on
    GitHub Enterprise, this reader cannot see them until the token decision is
    made, and that may matter more than the parser.
+
+## Answers to the questions
+
+1, 2. Not answered separately; the recommendations (include transitive and dev
+packages) are taken as agreed unless corrected.
+3. Only npm with `package-lock.json`. Yarn and pnpm are out.
+4. Node runtime level: later.
+5. The repositories are private, on GitHub (the Team plan, so github.com).
+   This is a new decision, below.
+
+## Private repositories (proposed)
+
+Reading private repositories needs a credential, which the earlier record said
+would be environment-only. Proposed:
+
+- One **read-only token**, from `SLUG__collectors__github_token`, never in
+  `slug.toml`, the database, logs, audit entries or error messages (errors say
+  "the token was refused", never print it). Recommended kind: a fine-grained
+  personal access token (or a machine-user token) limited to the repositories
+  to read, with only "Contents: read" (and "Metadata: read").
+- It is sent **only** to `raw.githubusercontent.com` (the same fixed host, over
+  https), and never to OSV, a registry or any host named by a source. Redirects
+  to other hosts are not followed with it.
+- Without the token, behaviour is unchanged (public repositories only). A
+  private repository without a token fails with "not found or private: set the
+  token", visible on the sources page, which also shows whether a token is
+  configured (never its value).
+- Conditional requests and the cache keep working. Cached bodies of private
+  files live in the database, as do the observations; the database file is
+  therefore as sensitive as the repositories' dependency lists (noted in
+  `docs/deployment.md`).
+- Advisories are queried on package names and versions only; no repository
+  name or file content is sent to OSV.
+
+Questions:
+A. Is a fine-grained token acceptable at your company, or does it need to be a
+   GitHub App installation (short-lived tokens, more setup)? I recommend the
+   token first; an App can replace it later without changing the rest.
+B. Private-repository dependency data will appear on the engineering pages
+   (and, as agreed, never on the TV view). Is that acceptable?
