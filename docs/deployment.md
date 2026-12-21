@@ -111,6 +111,15 @@ recorded as failed and earlier data stands. Advisory ids show only in the Office
 Quests need approved targets in the policy file for the dependencies you care
 about (`adventure.policy`).
 
+## Who can read it
+
+The reporting pages are open by design: the application is an internal tool for
+an organisation's teams, with a TV view for shared screens, and it shows advisory
+details. It has no reader accounts yet (they come with user settings). Who can
+reach it is a deployment concern: bind it to a private network, or put it behind
+the organisation's authenticating proxy or VPN. The Game Master's Office has its
+own key regardless.
+
 ## Known gaps
 
 - **Live data comes only from collectors**, which currently read Maven build

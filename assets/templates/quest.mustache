@@ -15,6 +15,8 @@
             <div><dt>Approved target</dt><dd class="mono">{{target}}</dd></div>
             <div><dt>Discovered</dt><dd>{{discovered}}</dd></div>
           </dl>
+          {{#hasAdvisories}}<h2 class="headline-sm">Advisories</h2>
+          <ul class="plain">{{#advisories}}<li><span class="pill neutral">{{severity}}</span><span class="mono">{{id}}</span><span class="body-sm muted">{{summary}}{{#hasFix}} Fixed in {{fixedIn}}.{{/hasFix}}</span></li>{{/advisories}}</ul>{{/hasAdvisories}}
           <h2 class="headline-sm">Completion criteria</h2>
           <ul class="plain">
             {{#conditions}}<li><span class="pill {{pillClass}}">{{state}}</span><span>{{label}}</span><span class="body-sm muted">{{evidence}}</span></li>{{/conditions}}

@@ -57,8 +57,9 @@ failures before changing the environment.
     version, severity, fixedIn, summary}]}` lists the advisories affecting the
     inventory it was derived from. A quest completes only when the advisory is gone
     AND the package changed or left (an advisory that merely vanishes is withdrawn,
-    never paid). Quest ids are hashes because keys name advisories, which only the
-    Office (`/admin/vulnerabilities`) may show. Rules `vulnerability.*` are optional
+    never paid). Quest ids are hashes, so addresses stay short and
+    stable. Engineering pages show advisory details to the teams (the app is an
+    open internal tool); the TV/spectator view, when built, never does (brief 16). Rules `vulnerability.*` are optional
     in a policy file (defaults 10/25/75/150). The demo derives fictional `SIM-` advisories
     from the inventory (`simulator/world.slug`). Migration 15 rebuilds `opportunity`:
     a migration whose first statement is `PRAGMA foreign_keys = OFF` runs as the

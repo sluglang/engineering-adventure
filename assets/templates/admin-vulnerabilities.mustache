@@ -1,7 +1,7 @@
       {{{header}}}
       <section class="card" aria-labelledby="list-title">
         <h2 id="list-title" class="headline-sm">Open vulnerability quests</h2>
-        <p class="body-sm muted">Advisory identifiers and details are shown here only. Public pages show the package and severity, nothing more.</p>
+        <p class="body-sm muted">Every advisory behind each quest. The quest and project pages show the same details to the teams.</p>
         {{#hasRows}}<div class="table-wrap"><table><thead><tr><th>Project</th><th>Package</th><th>Severity</th><th>Advisories</th><th>Affected</th><th class="num">XP</th><th>Status</th></tr></thead><tbody>
           {{#rows}}<tr><td>{{project}}</td><td>{{package}}</td><td>{{severity}}</td><td>{{#none}}no longer listed{{/none}}{{#advisories}}<div>{{id}} <span class="body-sm muted">({{severity}}; fixed in {{fixedIn}}) {{summary}}</span></div>{{/advisories}}</td><td>{{version}}</td><td class="num">{{xp}}</td><td>{{status}}</td></tr>{{/rows}}
         </tbody></table></div>{{/hasRows}}

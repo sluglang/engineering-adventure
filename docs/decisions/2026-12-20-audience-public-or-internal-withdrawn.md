@@ -1,6 +1,6 @@
 # Audience: public or internal
 
-Status: Proposed
+Status: Withdrawn (the user chose no audience setting; see the follow-up in 2026-12-19-vulnerability-quests.md)
 
 ## Context
 
